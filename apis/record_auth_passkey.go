@@ -42,10 +42,10 @@ func bindRecordAuthPasskeyApi(sub *router.RouterGroup[*core.RequestEvent]) {
 	)
 	sub.POST("/request-passkey", recordRequestPasskey).Bind(
 		collectionPathRateLimit("", "requestPasskey"),
-	)
+	).Unbind(DefaultRejectUnknownTokenMiddlewareId)
 	sub.POST("/auth-with-passkey", recordAuthWithPasskey).Bind(
 		collectionPathRateLimit("", "authWithPasskey", "auth"),
-	)
+	).Unbind(DefaultRejectUnknownTokenMiddlewareId)
 }
 
 var errPasskeyFailed = errors.New("passkey verification failed")

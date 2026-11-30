@@ -44,7 +44,9 @@ const RealtimeOAuth2SubscriptionClientIPKey = "pbRealtimeOAuth2SubscriptionClien
 func bindRealtimeApi(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {
 	sub := rg.Group("/realtime")
 	sub.GET("", realtimeConnect).Bind(SkipSuccessActivityLog())
-	sub.POST("", realtimeSetSubscriptions)
+	sub.POST("", realtimeSetSubscriptions).Unbind(
+		DefaultRejectUnknownTokenMiddlewareId, // checked in the handler
+	)
 
 	bindRealtimeEvents(app)
 }
@@ -196,6 +198,14 @@ func realtimeSetSubscriptions(e *core.RequestEvent) error {
 	err := e.BindBody(form)
 	if err != nil {
 		return e.BadRequestError("", err)
+	}
+
+	// the "@oauth2" subscription is part of the sign-in flow and doesn't rely on the
+	// request auth, so a stale stored token must not prevent signing in again
+	if len(form.Subscriptions) != 1 || form.Subscriptions[0] != oauth2SubscriptionTopic {
+		if err := checkUnknownToken(e); err != nil {
+			return err
+		}
 	}
 
 	err = form.validate()

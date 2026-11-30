@@ -239,23 +239,34 @@ func getAuthTokenFromRequest(e *core.RequestEvent) string {
 // Authorization headers with a non-Bearer scheme (e.g. "Basic" client
 // credentials for the OAuth2 server token endpoint) are not PgBase auth
 // tokens and are left to the route handlers.
+//
+// The sign-in routes unbind it (see bindRecordAuthApi) so that
+// a stale stored token doesn't prevent signing in again.
 func rejectUnknownToken() *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id:       DefaultRejectUnknownTokenMiddlewareId,
 		Priority: DefaultRejectUnknownTokenMiddlewarePriority,
 		Func: func(e *core.RequestEvent) error {
-			if e.Auth != nil {
-				return e.Next()
-			}
-
-			token := getAuthTokenFromRequest(e)
-			if token != "" && !strings.ContainsAny(token, " \t") {
-				return e.UnauthorizedError("", errors.New("unknown authorization token"))
+			if err := checkUnknownToken(e); err != nil {
+				return err
 			}
 
 			return e.Next()
 		},
 	}
+}
+
+func checkUnknownToken(e *core.RequestEvent) error {
+	if e.Auth != nil {
+		return nil
+	}
+
+	token := getAuthTokenFromRequest(e)
+	if token != "" && !strings.ContainsAny(token, " \t") {
+		return e.UnauthorizedError("", errors.New("unknown authorization token"))
+	}
+
+	return nil
 }
 
 // wwwRedirect performs www->non-www redirect(s) if the request host

@@ -105,13 +105,18 @@ export function oauth2ServerAccordion(collection) {
                         { className: "field" },
                         t.input({
                             type: "checkbox",
+                            id: clientId + ".public",
+                            name: prefix + ".public",
                             checked: () => !!client.public,
                             onchange: (e) => {
                                 client.public = e.target.checked;
                                 client.secret = client.public ? "" : app.utils.randomSecret(40);
                             },
                         }),
-                        t.span(null, "Public client (requires PKCE S256; no ID token)"),
+                        t.label({
+                            htmlFor: clientId + ".public",
+                            textContent: "Public client (requires PKCE S256; no ID token)",
+                        }),
                     ),
                     t.div(
                         { className: "field", hidden: () => !!client.public },
@@ -429,39 +434,104 @@ export function oauth2ServerAccordion(collection) {
             ),
             t.div(
                 { className: "col-sm-12" },
-                t.label(null, "Dynamic registration (unverified public clients)"),
-                t.input({
-                    type: "checkbox",
-                    checked: () => data.config.registration.enabled,
-                    onchange: (e) => {
-                        data.config.registration.enabled = e.target.checked;
-                        ensureDefaults();
-                    },
-                }),
-                t.label(null, "Allowed redirect hosts (one per line; empty allows all HTTPS hosts)"),
-                t.textarea({
-                    value: () => (data.config.registration.allowedRedirectHosts || []).join("\n"),
-                    onchange: (e) =>
-                        data.config.registration.allowedRedirectHosts = e.target.value.split("\n").map(v => v.trim())
-                            .filter(Boolean),
-                }),
-                t.label(null, "Registrations per IP per hour (0 = default 10)"),
-                t.input({
-                    type: "number",
-                    min: 0,
-                    max: 10000,
-                    value: () => data.config.registration.rateLimit,
-                    oninput: (e) => data.config.registration.rateLimit = parseInt(e.target.value, 10) || 0,
-                }),
-                t.label(null, "Serve root discovery (only one auth collection)"),
-                t.input({
-                    type: "checkbox",
-                    checked: () => data.config.rootDiscovery,
-                    onchange: (e) => data.config.rootDiscovery = e.target.checked,
-                }),
-                t.p(
-                    null,
-                    "Manage self-registered clients in the _oauth2ServerClients system collection. Delete a record or set revoked to revoke future grants and exchanges. Existing access tokens remain valid.",
+                t.div(
+                    { className: "field" },
+                    t.input({
+                        type: "checkbox",
+                        id: uniqueId + ".registration.enabled",
+                        name: "oauth2Server.registration.enabled",
+                        className: "switch",
+                        checked: () => !!data.config.registration.enabled,
+                        onchange: (e) => {
+                            data.config.registration.enabled = e.target.checked;
+                            ensureDefaults();
+                        },
+                    }),
+                    t.label({
+                        htmlFor: uniqueId + ".registration.enabled",
+                        textContent: "Dynamic registration (unverified public clients)",
+                    }),
+                ),
+                t.div(
+                    { className: "field-help" },
+                    "Manage self-registered clients in the ",
+                    t.code(null, "_oauth2ServerClients"),
+                    " system collection. Delete a record or set revoked to revoke future grants and exchanges. Existing access tokens remain valid.",
+                ),
+            ),
+            () => {
+                if (!data.config.registration.enabled) {
+                    return;
+                }
+
+                return t.div(
+                    { className: "col-sm-12" },
+                    t.div(
+                        { className: "field" },
+                        t.label({
+                            htmlFor: uniqueId + ".registration.allowedRedirectHosts",
+                            textContent: "Allowed redirect hosts (one per line)",
+                        }),
+                        t.textarea({
+                            id: uniqueId + ".registration.allowedRedirectHosts",
+                            name: "oauth2Server.registration.allowedRedirectHosts",
+                            rows: 2,
+                            spellcheck: false,
+                            placeholder: "app.example.com",
+                            value: () => (data.config.registration.allowedRedirectHosts || []).join("\n"),
+                            onchange: (e) => {
+                                data.config.registration.allowedRedirectHosts = e.target.value
+                                    .split("\n")
+                                    .map((v) => v.trim())
+                                    .filter(Boolean);
+                            },
+                        }),
+                    ),
+                    t.div({ className: "field-help" }, "Leave empty to allow all HTTPS hosts."),
+                );
+            },
+            () => {
+                if (!data.config.registration.enabled) {
+                    return;
+                }
+
+                return t.div(
+                    { className: "col-sm-12" },
+                    t.div(
+                        { className: "field" },
+                        t.label({
+                            htmlFor: uniqueId + ".registration.rateLimit",
+                            textContent: "Registrations per IP per hour (0 = default 10)",
+                        }),
+                        t.input({
+                            type: "number",
+                            id: uniqueId + ".registration.rateLimit",
+                            name: "oauth2Server.registration.rateLimit",
+                            min: 0,
+                            max: 10000,
+                            step: 1,
+                            value: () => data.config.registration.rateLimit ?? 0,
+                            oninput: (e) => (data.config.registration.rateLimit = parseInt(e.target.value, 10) || 0),
+                        }),
+                    ),
+                );
+            },
+            t.div(
+                { className: "col-sm-12" },
+                t.div(
+                    { className: "field" },
+                    t.input({
+                        type: "checkbox",
+                        id: uniqueId + ".rootDiscovery",
+                        name: "oauth2Server.rootDiscovery",
+                        className: "switch",
+                        checked: () => !!data.config.rootDiscovery,
+                        onchange: (e) => (data.config.rootDiscovery = e.target.checked),
+                    }),
+                    t.label({
+                        htmlFor: uniqueId + ".rootDiscovery",
+                        textContent: "Serve root discovery (only one auth collection)",
+                    }),
                 ),
             ),
             () => data.config.clients.map((client, index) => clientCard(client, index)),
