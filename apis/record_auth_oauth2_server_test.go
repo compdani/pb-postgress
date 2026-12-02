@@ -573,9 +573,20 @@ func TestOAuth2ServerRegistration(t *testing.T) {
 	if err := s.app.Save(users); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{`{"redirect_uris":["http://allowed.example/cb"]}`, `{"redirect_uris":["https://other.example/cb"]}`, `{"redirect_uris":["https://allowed.example/cb"],"grant_types":["implicit"]}`, `{"redirect_uris":["https://allowed.example/cb"],"response_types":["token"]}`} {
-		if rec := register(bad); rec.Code != 400 {
-			t.Fatal(rec.Code, rec.Body.String())
+	for _, tc := range []struct {
+		body, errorCode, description string
+	}{
+		{`{"redirect_uris":["http://allowed.example/cb"]}`, "invalid_redirect_uri", "A redirect URI must use HTTPS unless HTTP is on a loopback host."},
+		{`{"redirect_uris":["https://other.example/cb"]}`, "invalid_redirect_uri", "A redirect URI hostname is outside the configured allowlist."},
+		{`{"redirect_uris":["https://allowed.example/cb"],"grant_types":["implicit"]}`, "invalid_client_metadata", "grant_types contains an unsupported grant."},
+		{`{"redirect_uris":["https://allowed.example/cb"],"response_types":["token"]}`, "invalid_client_metadata", "response_types must contain only code."},
+		{`{"redirect_uris":["https://allowed.example/cb"],"token_endpoint_auth_method":"client_secret_post"}`, "invalid_client_metadata", "token_endpoint_auth_method must be none for dynamic clients."},
+	} {
+		rec := register(tc.body)
+		var result map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusBadRequest ||
+			result["error"] != tc.errorCode || result["error_description"] != tc.description {
+			t.Fatalf("registration with %s: %d %s", tc.body, rec.Code, rec.Body)
 		}
 	}
 	const slackCallback = "https://oauth2.slack.com/external/auth/callback"

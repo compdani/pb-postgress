@@ -81,12 +81,26 @@ func oauth2ServerRegister(e *core.RequestEvent) error {
 		Responses []string `json:"response_types"`
 		Method    string   `json:"token_endpoint_auth_method"`
 	}
-	invalid := func() error { return e.JSON(400, map[string]string{"error": "invalid_client_metadata"}) }
-	if err := e.BindBody(&body); err != nil {
-		return invalid()
+	reject := func(code, reason string) error {
+		e.App.Logger().Warn("[oauth2Server] Client registration rejected",
+			"collection", col.Name,
+			"requestId", cutStr(e.Request.Header.Get("X-Railway-Request-Id"), 128),
+			"reason", reason,
+		)
+		return e.JSON(http.StatusBadRequest, map[string]string{"error": code, "error_description": reason})
 	}
-	if len(body.Name) > 255 || len(body.Redirects) == 0 || len(body.Redirects) > 20 || (body.Method != "" && body.Method != "none") {
-		return invalid()
+	invalid := func(reason string) error { return reject("invalid_client_metadata", reason) }
+	if err := e.BindBody(&body); err != nil {
+		return invalid("Could not decode the registration request.")
+	}
+	if len(body.Name) > 255 {
+		return invalid("client_name exceeds 255 bytes.")
+	}
+	if len(body.Redirects) == 0 || len(body.Redirects) > 20 {
+		return invalid("redirect_uris must contain between 1 and 20 entries.")
+	}
+	if body.Method != "" && body.Method != "none" {
+		return invalid("token_endpoint_auth_method must be none for dynamic clients.")
 	}
 	hasAuthorizationCode := len(body.Grants) == 0 // RFC 7591 default
 	for _, grant := range body.Grants {
@@ -97,26 +111,26 @@ func oauth2ServerRegister(e *core.RequestEvent) error {
 			// Clients may request refresh alongside authorization code. The
 			// registration response reports only the grant we support.
 		default:
-			return invalid()
+			return invalid("grant_types contains an unsupported grant.")
 		}
 	}
 	if !hasAuthorizationCode {
-		return invalid()
+		return invalid("grant_types must include authorization_code when specified.")
 	}
 	for _, r := range body.Responses {
 		if r != "code" {
-			return invalid()
+			return invalid("response_types must contain only code.")
 		}
 	}
 	for _, raw := range body.Redirects {
 		u, err := url.Parse(raw)
 		if err != nil || len(raw) > 2048 || u.Host == "" || u.User != nil || strings.Contains(raw, "#") || u.Opaque != "" {
-			return invalid()
+			return reject("invalid_redirect_uri", "A redirect URI is malformed or exceeds 2048 bytes.")
 		}
 		ip := net.ParseIP(u.Hostname())
 		loop := strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && ip.IsLoopback())
 		if u.Scheme != "https" && !(u.Scheme == "http" && loop) {
-			return invalid()
+			return reject("invalid_redirect_uri", "A redirect URI must use HTTPS unless HTTP is on a loopback host.")
 		}
 		if !loop && len(cfg.AllowedRedirectHosts) > 0 {
 			allowed := false
@@ -126,7 +140,7 @@ func oauth2ServerRegister(e *core.RequestEvent) error {
 				}
 			}
 			if !allowed {
-				return invalid()
+				return reject("invalid_redirect_uri", "A redirect URI hostname is outside the configured allowlist.")
 			}
 		}
 	}
