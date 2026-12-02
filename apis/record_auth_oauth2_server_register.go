@@ -15,7 +15,8 @@ import (
 )
 
 func findOAuth2ServerClient(app core.App, col *core.Collection, id string) (core.OAuth2ServerClient, bool) {
-	if !strings.HasPrefix(id, "dcr_") {
+	confidential := strings.HasPrefix(id, core.OAuth2ServerConfidentialClientPrefix)
+	if !confidential && !strings.HasPrefix(id, "dcr_") {
 		return col.OAuth2Server.GetClient(id)
 	}
 	rows, err := app.FindRecordsByFilter("_oauth2ServerClients", "collectionRef={:collection} && clientId={:client} && revoked=false", "", 1, 0, dbx.Params{"collection": col.Id, "client": id})
@@ -27,7 +28,15 @@ func findOAuth2ServerClient(app core.App, col *core.Collection, id string) (core
 	if err := r.UnmarshalJSONField("redirectURIs", &redirects); err != nil {
 		return core.OAuth2ServerClient{}, false
 	}
-	return core.OAuth2ServerClient{Id: id, Name: r.GetString("name"), RedirectURIs: redirects, Public: true, SelfRegistered: true}, true
+	client := core.OAuth2ServerClient{Id: id, Name: r.GetString("name"), RedirectURIs: redirects, Public: !confidential, SelfRegistered: true}
+	if confidential {
+		client.Secret = r.GetString("secretHash")
+		client.TokenAuthMethod = r.GetString("tokenAuthMethod")
+		if client.Secret == "" || (client.TokenAuthMethod != "client_secret_basic" && client.TokenAuthMethod != "client_secret_post") {
+			return core.OAuth2ServerClient{}, false
+		}
+	}
+	return client, true
 }
 
 type oauth2RegistrationWindow struct {
@@ -99,8 +108,13 @@ func oauth2ServerRegister(e *core.RequestEvent) error {
 	if len(body.Redirects) == 0 || len(body.Redirects) > 20 {
 		return invalid("redirect_uris must contain between 1 and 20 entries.")
 	}
-	if body.Method != "" && body.Method != "none" {
-		return invalid("token_endpoint_auth_method must be none for dynamic clients.")
+	method := body.Method
+	switch method {
+	case "":
+		method = "none" // Preserve the default for existing dynamic clients.
+	case "none", "client_secret_basic", "client_secret_post":
+	default:
+		return invalid("token_endpoint_auth_method must be none, client_secret_basic, or client_secret_post.")
 	}
 	hasAuthorizationCode := len(body.Grants) == 0 // RFC 7591 default
 	for _, grant := range body.Grants {
@@ -148,17 +162,35 @@ func oauth2ServerRegister(e *core.RequestEvent) error {
 	if err != nil {
 		return e.InternalServerError("Registration storage unavailable.", err)
 	}
-	id := "dcr_" + security.RandomString(40)
+	prefix := "dcr_"
+	var secret, secretHash string
+	if method != "none" {
+		prefix = core.OAuth2ServerConfidentialClientPrefix
+		secret = security.RandomString(48)
+		secretHash, err = core.HashOAuth2ServerClientSecret(secret)
+		if err != nil {
+			return e.InternalServerError("Could not prepare client credentials.", err)
+		}
+	}
+	id := prefix + security.RandomString(40)
 	r := core.NewRecord(storage)
 	r.Set("collectionRef", col.Id)
 	r.Set("clientId", id)
 	r.Set("name", body.Name)
 	r.Set("redirectURIs", body.Redirects)
+	r.Set("tokenAuthMethod", method)
+	r.Set("secretHash", secretHash)
 	if err := e.App.Save(r); err != nil {
 		return e.InternalServerError("Registration failed.", err)
 	}
 	e.Response.Header().Set("Cache-Control", "no-store")
-	return e.JSON(http.StatusCreated, map[string]any{"client_id": id, "client_name": body.Name, "redirect_uris": body.Redirects, "grant_types": []string{"authorization_code"}, "response_types": []string{"code"}, "token_endpoint_auth_method": "none"})
+	e.Response.Header().Set("Pragma", "no-cache")
+	result := map[string]any{"client_id": id, "client_name": body.Name, "redirect_uris": body.Redirects, "grant_types": []string{"authorization_code"}, "response_types": []string{"code"}, "token_endpoint_auth_method": method}
+	if secret != "" {
+		result["client_secret"] = secret
+		result["client_secret_expires_at"] = 0
+	}
+	return e.JSON(http.StatusCreated, result)
 }
 
 func oauth2ServerRootDiscovery(e *core.RequestEvent) error {

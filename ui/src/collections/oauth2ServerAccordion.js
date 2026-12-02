@@ -449,7 +449,7 @@ export function oauth2ServerAccordion(collection) {
                     }),
                     t.label({
                         htmlFor: uniqueId + ".registration.enabled",
-                        textContent: "Dynamic registration (unverified public clients)",
+                        textContent: "Dynamic registration (unverified clients)",
                     }),
                 ),
                 t.div(

@@ -201,8 +201,8 @@ func (p *oauth2ServerAuthorizeParams) validate(e *core.RequestEvent, collection 
 		}
 	}
 
-	// there is no client secret in the popup sign-in, so PKCE is required
-	if p.CodeChallenge != "" || p.CodeChallengeMethod != "" || p.isPopup() || client.Public {
+	// Popup sign-in and public or self-registered clients require PKCE.
+	if p.CodeChallenge != "" || p.CodeChallengeMethod != "" || p.isPopup() || client.Public || client.SelfRegistered {
 		if p.CodeChallengeMethod != "S256" {
 			return client, &oauth2ServerAuthorizeError{code: "invalid_request", description: "Only code_challenge_method=S256 is supported.", redirect: true}
 		}
@@ -626,7 +626,9 @@ func oauth2ServerToken(e *core.RequestEvent) (resultErr error) {
 	}
 	_, secretProvided := info.Body["client_secret"]
 	client, ok := findOAuth2ServerClient(e.App, collection, form.ClientId)
-	if !ok || (client.Public && (hasBasic || form.ClientSecret != "" || secretProvided)) || (!client.Public && !client.ValidateSecret(form.ClientSecret)) {
+	wrongMethod := (client.TokenAuthMethod == "client_secret_basic" && (!hasBasic || secretProvided)) ||
+		(client.TokenAuthMethod == "client_secret_post" && hasBasic)
+	if !ok || wrongMethod || (client.Public && (hasBasic || form.ClientSecret != "" || secretProvided)) || (!client.Public && !client.ValidateSecret(form.ClientSecret)) {
 		if hasBasic {
 			e.Response.Header().Set("WWW-Authenticate", `Basic realm="oauth2"`)
 		}
@@ -674,7 +676,7 @@ func oauth2ServerToken(e *core.RequestEvent) (resultErr error) {
 
 	// PKCE
 	// ---
-	if client.Public && code.CodeChallenge() == "" {
+	if (client.Public || client.SelfRegistered) && code.CodeChallenge() == "" {
 		return invalidGrant()
 	}
 	if code.CodeChallenge() != "" {

@@ -23,7 +23,11 @@ const DefaultOAuth2ServerCodeDuration int64 = 120
 
 var oauth2ServerClientIdRegex = regexp.MustCompile(`^[\w\-\.]+$`)
 
-// OAuth2ServerRegistrationConfig controls public client self-registration.
+// OAuth2ServerConfidentialClientPrefix keeps confidential registrations out of
+// the public-client lookup used by older instances sharing the database.
+const OAuth2ServerConfidentialClientPrefix = "dcr-confidential_"
+
+// OAuth2ServerRegistrationConfig controls client self-registration.
 type OAuth2ServerRegistrationConfig struct {
 	Enabled              bool     `form:"enabled" json:"enabled"`
 	AllowedRedirectHosts []string `form:"allowedRedirectHosts" json:"allowedRedirectHosts"`
@@ -203,8 +207,9 @@ func checkOAuth2ServerPopupOrigin(value any) error {
 // OAuth2ServerClient defines a single client application of the collection OAuth2 server.
 type OAuth2ServerClient struct {
 	// Public clients authenticate with PKCE instead of a shared secret.
-	Public         bool `form:"public" json:"public"`
-	SelfRegistered bool `json:"-"`
+	Public          bool   `form:"public" json:"public"`
+	SelfRegistered  bool   `json:"-"`
+	TokenAuthMethod string `json:"-"`
 
 	// Id is the public client identifier (the "client_id" parameter).
 	Id string `form:"id" json:"id"`
@@ -224,8 +229,8 @@ type OAuth2ServerClient struct {
 func (c OAuth2ServerClient) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.Id, validation.Required, validation.Length(3, 100), validation.Match(oauth2ServerClientIdRegex), validation.By(func(v any) error {
-			if strings.HasPrefix(c.Id, "dcr_") {
-				return validation.NewError("reserved_client_id", "The dcr_ prefix is reserved.")
+			if strings.HasPrefix(c.Id, "dcr_") || strings.HasPrefix(c.Id, OAuth2ServerConfidentialClientPrefix) {
+				return validation.NewError("reserved_client_id", "This client ID prefix is reserved for dynamic registration.")
 			}
 			return nil
 		})),
@@ -247,6 +252,16 @@ func (c OAuth2ServerClient) ValidateSecret(secret string) bool {
 	}
 	sum := sha256.Sum256([]byte(secret))
 	return bcrypt.CompareHashAndPassword([]byte(strings.TrimPrefix(c.Secret, "$pb$")), []byte(base64.RawStdEncoding.EncodeToString(sum[:]))) == nil
+}
+
+// HashOAuth2ServerClientSecret hashes a secret for storage and ValidateSecret.
+func HashOAuth2ServerClientSecret(secret string) (string, error) {
+	sum := sha256.Sum256([]byte(secret))
+	hash, err := bcrypt.GenerateFromPassword([]byte(base64.RawStdEncoding.EncodeToString(sum[:])), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return "$pb$" + string(hash), nil
 }
 
 func checkOAuth2ServerRedirectURI(value any) error {
@@ -329,12 +344,11 @@ func (c *OAuth2ServerConfig) PrepareSecrets() error {
 			continue
 		}
 		if client.Secret != "" && !isOAuth2ServerSecretHash(client.Secret) {
-			sum := sha256.Sum256([]byte(client.Secret))
-			hash, err := bcrypt.GenerateFromPassword([]byte(base64.RawStdEncoding.EncodeToString(sum[:])), bcrypt.DefaultCost)
+			hash, err := HashOAuth2ServerClientSecret(client.Secret)
 			if err != nil {
 				return err
 			}
-			client.Secret = "$pb$" + string(hash)
+			client.Secret = hash
 		}
 	}
 	if c.Enabled && c.SigningKey == "" {

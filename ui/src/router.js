@@ -6,6 +6,7 @@ import { pageBackupsSettings } from "@/settings/backups/pageBackupsSettings";
 import { pageCronsSettings } from "@/settings/crons/pageCronsSettings";
 import { pageInstanceCollections } from "@/settings/instance/pageInstanceCollections";
 import { pageMailSettings } from "@/settings/mail/pageMailSettings";
+import { settingsSidebar } from "@/settings/settingsSidebar";
 import { pageSQLConsole } from "@/settings/sql/pageSQLConsole";
 import { pageStorageSettings } from "@/settings/storage/pageStorageSettings";
 import { pageExportCollections } from "@/settings/sync/pageExportCollections";
@@ -87,6 +88,53 @@ app.routes.superuserOnly = function(path, handler) {
         app.store.showHeader = true;
         app.store.page = await handler(route);
     };
+};
+
+/**
+ * Adds a page under Settings → Extensions before the router starts.
+ * Use an app-specific ID, such as "property-notifications".
+ *
+ * @param {{id: string, label: string, icon?: string}} options
+ * @param {RouteHandler} render Renders the page content inside the Settings layout.
+ * @return {string} The dashboard hash path.
+ */
+app.routes.settingsPage = function({ id, label, icon }, render) {
+    if (typeof id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
+        throw new Error("settings page ID must be a lowercase slug");
+    }
+    if (typeof label !== "string" || !label.trim() || typeof render !== "function") {
+        throw new Error("settings page requires a label and render function");
+    }
+
+    const href = "#/settings/extensions/" + id;
+    if (Object.hasOwn(routeDefs, href)) {
+        throw new Error("settings page is already registered: " + id);
+    }
+
+    app.routes.superuserOnly(href, async (route) => {
+        const content = await render(route);
+        app.store.title = label;
+        return t.div(
+            { className: "page" },
+            settingsSidebar(),
+            t.div(
+                { className: "page-content full-height" },
+                t.header(
+                    { className: "page-header" },
+                    t.nav(
+                        { className: "breadcrumbs" },
+                        t.div({ className: "breadcrumb-item" }, "Settings"),
+                        t.div({ className: "breadcrumb-item" }, label),
+                    ),
+                ),
+                t.div({ className: "wrapper m-b-base" }, content),
+            ),
+        );
+    });
+
+    const groups = app.store.settingsNavGroups;
+    groups.Extensions = [...(groups.Extensions ?? []), { href, label, icon }];
+    return href;
 };
 
 /**

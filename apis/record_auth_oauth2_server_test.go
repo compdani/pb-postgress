@@ -580,7 +580,7 @@ func TestOAuth2ServerRegistration(t *testing.T) {
 		{`{"redirect_uris":["https://other.example/cb"]}`, "invalid_redirect_uri", "A redirect URI hostname is outside the configured allowlist."},
 		{`{"redirect_uris":["https://allowed.example/cb"],"grant_types":["implicit"]}`, "invalid_client_metadata", "grant_types contains an unsupported grant."},
 		{`{"redirect_uris":["https://allowed.example/cb"],"response_types":["token"]}`, "invalid_client_metadata", "response_types must contain only code."},
-		{`{"redirect_uris":["https://allowed.example/cb"],"token_endpoint_auth_method":"client_secret_post"}`, "invalid_client_metadata", "token_endpoint_auth_method must be none for dynamic clients."},
+		{`{"redirect_uris":["https://allowed.example/cb"],"token_endpoint_auth_method":"private_key_jwt"}`, "invalid_client_metadata", "token_endpoint_auth_method must be none, client_secret_basic, or client_secret_post."},
 	} {
 		rec := register(tc.body)
 		var result map[string]string
@@ -682,6 +682,86 @@ func TestOAuth2ServerRegistration(t *testing.T) {
 	}
 	if rec := register(good); rec.Code != 429 {
 		t.Fatal("rate limit", rec.Code)
+	}
+}
+
+func TestOAuth2ServerConfidentialRegistration(t *testing.T) {
+	s := newOAuth2TestServer(t)
+	const callback = "https://oauth2.slack.com/external/auth/callback"
+	users, err := s.app.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users.OAuth2Server.Registration = core.OAuth2ServerRegistrationConfig{
+		Enabled:              true,
+		AllowedRedirectHosts: []string{"oauth2.slack.com"},
+	}
+	if err := s.app.Save(users); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, method := range []string{"client_secret_basic", "client_secret_post"} {
+		t.Run(method, func(t *testing.T) {
+			body := `{"redirect_uris":["` + callback + `"],"grant_types":["authorization_code","refresh_token"],"token_endpoint_auth_method":"` + method + `"}`
+			req := httptest.NewRequest(http.MethodPost, "/api/collections/users/oauth2-server/register", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			s.handler.ServeHTTP(rec, req)
+
+			var registered struct {
+				ID        string `json:"client_id"`
+				Secret    string `json:"client_secret"`
+				ExpiresAt *int   `json:"client_secret_expires_at"`
+				Method    string `json:"token_endpoint_auth_method"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &registered); err != nil || rec.Code != http.StatusCreated ||
+				registered.ID == "" || registered.Secret == "" || registered.ExpiresAt == nil || *registered.ExpiresAt != 0 ||
+				registered.Method != method || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("registration status=%d, decode error=%v", rec.Code, err)
+			}
+			client, err := s.app.FindFirstRecordByData("_oauth2ServerClients", "clientId", registered.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hash := client.GetString("secretHash")
+			if !strings.HasPrefix(hash, "$pb$") || !((core.OAuth2ServerClient{Secret: hash}).ValidateSecret(registered.Secret)) {
+				t.Fatal("stored credential does not verify")
+			}
+
+			params := s.authorizeParams(map[string]string{"client_id": registered.ID, "redirect_uri": callback})
+			missingPKCE := s.authorizeParams(map[string]string{
+				"client_id": registered.ID, "redirect_uri": callback, "code_challenge": "", "code_challenge_method": "",
+			})
+			res := s.do(http.MethodGet, "/api/collections/users/oauth2-server/authorize?"+missingPKCE.Encode(), nil, nil)
+			res.Body.Close()
+			if !strings.Contains(res.Header.Get("Location"), "error=invalid_request") {
+				t.Fatalf("authorize without PKCE returned %d", res.StatusCode)
+			}
+			login, code := s.login(params, "test@example.com", "1234567890")
+			login.Body.Close()
+			if code == "" {
+				t.Fatalf("authorization returned %d", login.StatusCode)
+			}
+
+			form := oauth2TestTokenForm(code, map[string]string{"client_id": registered.ID, "redirect_uri": callback, "client_secret": ""})
+			if status, data := s.exchange(form, nil); status != http.StatusUnauthorized || data["error"] != "invalid_client" {
+				t.Fatalf("token exchange without credentials returned %d", status)
+			}
+			basic := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(registered.ID+":"+registered.Secret))}
+			post := oauth2TestTokenForm(code, map[string]string{"client_id": registered.ID, "redirect_uri": callback, "client_secret": registered.Secret})
+			wrongForm, rightForm := post, form
+			rightHeaders, wrongHeaders := basic, map[string]string(nil)
+			if method == "client_secret_post" {
+				wrongForm, rightForm = form, post
+				rightHeaders, wrongHeaders = wrongHeaders, rightHeaders
+			}
+			if status, data := s.exchange(wrongForm, wrongHeaders); status != http.StatusUnauthorized || data["error"] != "invalid_client" {
+				t.Fatalf("token exchange with wrong method returned %d", status)
+			}
+			if status, data := s.exchange(rightForm, rightHeaders); status != http.StatusOK || data["access_token"] == nil {
+				t.Fatalf("token exchange returned %d", status)
+			}
+		})
 	}
 }
 
