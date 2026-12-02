@@ -567,7 +567,7 @@ func TestOAuth2ServerRegistration(t *testing.T) {
 	if rec := register(good); rec.Code != 404 {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
-	users.OAuth2Server.Registration = core.OAuth2ServerRegistrationConfig{Enabled: true, AllowedRedirectHosts: []string{"ALLOWED.example"}, RateLimit: 100}
+	users.OAuth2Server.Registration = core.OAuth2ServerRegistrationConfig{Enabled: true, AllowedRedirectHosts: []string{"ALLOWED.example", "oauth2.slack.com"}, RateLimit: 100}
 	users.OAuth2Server.SessionDuration = 3600
 	users.OAuth2Server.RootDiscovery = true
 	if err := s.app.Save(users); err != nil {
@@ -577,6 +577,19 @@ func TestOAuth2ServerRegistration(t *testing.T) {
 		if rec := register(bad); rec.Code != 400 {
 			t.Fatal(rec.Code, rec.Body.String())
 		}
+	}
+	const slackCallback = "https://oauth2.slack.com/external/auth/callback"
+	if rec := register(`{"redirect_uris":["` + slackCallback + `"],"grant_types":["refresh_token"]}`); rec.Code != 400 {
+		t.Fatalf("refresh-only registration: %d %s", rec.Code, rec.Body)
+	}
+	slack := register(`{"client_name":"Slack","redirect_uris":["` + slackCallback + `"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}`)
+	var slackClient struct {
+		ClientID   string   `json:"client_id"`
+		GrantTypes []string `json:"grant_types"`
+	}
+	if err := json.Unmarshal(slack.Body.Bytes(), &slackClient); err != nil || slack.Code != 201 || slackClient.ClientID == "" ||
+		len(slackClient.GrantTypes) != 1 || slackClient.GrantTypes[0] != "authorization_code" {
+		t.Fatalf("Slack registration: %d %s", slack.Code, slack.Body)
 	}
 	rec := register(good)
 	if rec.Code != 201 {

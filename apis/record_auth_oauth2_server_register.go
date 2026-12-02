@@ -88,10 +88,20 @@ func oauth2ServerRegister(e *core.RequestEvent) error {
 	if len(body.Name) > 255 || len(body.Redirects) == 0 || len(body.Redirects) > 20 || (body.Method != "" && body.Method != "none") {
 		return invalid()
 	}
-	for _, g := range body.Grants {
-		if g != "authorization_code" {
+	hasAuthorizationCode := len(body.Grants) == 0 // RFC 7591 default
+	for _, grant := range body.Grants {
+		switch grant {
+		case "authorization_code":
+			hasAuthorizationCode = true
+		case "refresh_token":
+			// Clients may request refresh alongside authorization code. The
+			// registration response reports only the grant we support.
+		default:
 			return invalid()
 		}
+	}
+	if !hasAuthorizationCode {
+		return invalid()
 	}
 	for _, r := range body.Responses {
 		if r != "code" {
