@@ -48,15 +48,7 @@ app.routes.guestOnly = function(path, handler) {
         throw new Error("the router is already initialized");
     }
 
-    routeDefs[path] = async (route) => {
-        if (app.pb.authStore.isValid && app.pb.authStore.record?.id) {
-            window.location.hash = "#/";
-            return;
-        }
-
-        app.store.showHeader = false;
-        app.store.page = await handler(route);
-    };
+    routeDefs[path] = renderRoute(handler, false, () => !authenticatedUserID(), "#/");
 };
 
 /**
@@ -79,15 +71,7 @@ app.routes.superuserOnly = function(path, handler) {
         throw new Error("the router is already initialized");
     }
 
-    routeDefs[path] = async (route) => {
-        if (!app.pb.authStore.isValid || !app.pb.authStore.record?.id) {
-            window.location.hash = "#/login";
-            return;
-        }
-
-        app.store.showHeader = true;
-        app.store.page = await handler(route);
-    };
+    routeDefs[path] = renderRoute(handler, true, authenticatedUserID, "#/login");
 };
 
 /**
@@ -98,11 +82,12 @@ app.routes.superuserOnly = function(path, handler) {
  * @param {RouteHandler} render Renders the page content inside the Settings layout.
  * @return {string} The dashboard hash path.
  */
-app.routes.settingsPage = function({ id, label, icon, inExtensions }, render) {
+app.routes.settingsPage = function(options, render) {
+    const { id, label, icon, inExtensions } = options ?? {};
     const href = extensionRoutePath("#/settings/extensions/", id, label, render);
     app.routes.superuserOnly(href, async (route) => {
-        const content = await render(route);
         app.store.title = label;
+        const content = await render(route);
         return t.div(
             { className: "page" },
             settingsSidebar(),
@@ -117,6 +102,7 @@ app.routes.settingsPage = function({ id, label, icon, inExtensions }, render) {
                     ),
                 ),
                 t.div({ className: "wrapper m-b-base" }, content),
+                t.footer({ className: "page-footer" }, app.components.credits()),
             ),
         );
     });
@@ -125,7 +111,7 @@ app.routes.settingsPage = function({ id, label, icon, inExtensions }, render) {
     const groups = app.store.settingsNavGroups;
     groups.Extensions = [...(groups.Extensions ?? []), link];
     if (inExtensions) {
-        app.store.headerExtensionLinks.push(link);
+        app.store.headerExtensionLinks.push({ ...link });
     }
     return href;
 };
@@ -137,12 +123,12 @@ app.routes.settingsPage = function({ id, label, icon, inExtensions }, render) {
  * @param {RouteHandler} render Renders the full page below the dashboard header.
  * @return {string} The dashboard hash path.
  */
-app.routes.extensionPage = function({ id, label, icon }, render) {
+app.routes.extensionPage = function(options, render) {
+    const { id, label, icon } = options ?? {};
     const href = extensionRoutePath("#/extensions/", id, label, render);
-    app.routes.superuserOnly(href, async (route) => {
-        const page = await render(route);
+    app.routes.superuserOnly(href, (route) => {
         app.store.title = label;
-        return page;
+        return render(route);
     });
     app.store.headerExtensionLinks.push({ href, label, icon });
     return href;
@@ -183,15 +169,36 @@ app.routes.blank = function(path, handler) {
         throw new Error("the router is already initialized");
     }
 
-    routeDefs[path] = async (route) => {
-        app.store.showHeader = false;
-        app.store.page = await handler(route);
-    };
+    routeDefs[path] = renderRoute(handler, false);
 };
 
+function authenticatedUserID() {
+    return app.pb.authStore.isValid ? app.pb.authStore.record?.id : undefined;
+}
+
+function renderRoute(handler, showHeader, access = () => true, redirect) {
+    return async (route) => {
+        const navigation = ++navigationVersion;
+        const hash = window.location.hash;
+        const initialAccess = access();
+        if (!initialAccess) {
+            window.location.hash = redirect;
+            return;
+        }
+
+        app.store.showHeader = showHeader;
+        const page = await handler(route);
+        if (navigation === navigationVersion && hash === window.location.hash && initialAccess === access()) {
+            app.store.page = page;
+        }
+    };
+}
+
 const routeDefs = {};
+let navigationVersion = 0;
 let destroyRouter;
 export function initRouter() {
+    navigationVersion++;
     if (destroyRouter) {
         destroyRouter();
     }

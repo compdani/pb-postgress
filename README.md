@@ -15,6 +15,7 @@ PgBase keeps PocketBase's features:
 and adds a shared **PostgreSQL** server database instead of SQLite, an **OAuth2 server** and **passkeys** for single sign-on.
 
 For the upstream features and API, see the PocketBase docs at https://pocketbase.io/docs. They apply here except where this README says otherwise.
+See the [upstream backport log](docs/upstream-backports.md) for changes adopted in PgBase and their compatibility notes.
 
 > [!WARNING]
 > Like PocketBase, this project is under active development and full backward compatibility is not guaranteed before reaching v1.0.0.

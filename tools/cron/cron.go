@@ -36,10 +36,9 @@ type Cron struct {
 // You can change the default timezone with Cron.SetTimezone().
 func New() *Cron {
 	return &Cron{
-		interval:   1 * time.Minute,
-		timezone:   time.UTC,
-		jobs:       []*Job{},
-		tickerDone: make(chan struct{}, 1), // buffered to prevent deadlock in case c.Stop() and c.runDue(t) happen to run at the same time
+		interval: 1 * time.Minute,
+		timezone: time.UTC,
+		jobs:     []*Job{},
 	}
 }
 
@@ -158,60 +157,66 @@ func (c *Cron) Stop() {
 	c.mux.Lock()
 	defer c.mux.Unlock()
 
+	c.stopLocked()
+}
+
+func (c *Cron) stopLocked() {
 	if c.startTimer != nil {
 		c.startTimer.Stop()
 		c.startTimer = nil
 	}
 
-	if c.ticker == nil {
-		return // already stopped
+	if c.tickerDone != nil {
+		close(c.tickerDone)
+		c.tickerDone = nil
 	}
-
-	c.tickerDone <- struct{}{}
-	c.ticker.Stop()
-	c.ticker = nil
+	if c.ticker != nil {
+		c.ticker.Stop()
+		c.ticker = nil
+	}
 }
 
 // Start starts the cron ticker.
 //
 // Calling Start() on already started cron will restart the ticker.
 func (c *Cron) Start() {
-	c.Stop()
+	c.mux.Lock()
+	defer c.mux.Unlock()
+
+	c.stopLocked()
 
 	// delay the ticker to start at 00 of 1 c.interval duration
 	now := time.Now()
 	next := now.Add(c.interval).Truncate(c.interval)
 	delay := next.Sub(now)
 
-	c.mux.Lock()
+	// Each start owns its cancellation signal so a restart cannot hand a
+	// previous timer or ticker a live schedule.
+	done := make(chan struct{})
+	c.tickerDone = done
 	c.startTimer = time.AfterFunc(delay, func() {
-		// init a ticker
 		c.mux.Lock()
-		if c.startTimer == nil {
-			// rare race edge-case when Close is called AFTER the timer
-			// initialization but BEFORE the AfterFunc callback execution
+		if c.tickerDone != done {
 			c.mux.Unlock()
 			return
 		}
-		c.ticker = time.NewTicker(c.interval)
+		c.startTimer = nil
+		ticker := time.NewTicker(c.interval)
+		c.ticker = ticker
 		c.mux.Unlock()
 
-		// run immediately at 00
-		c.runDue(time.Now())
-
-		// run after each tick
 		routine.FireAndForget(func() {
+			c.runDue(time.Now(), done)
 			for {
 				select {
-				case <-c.tickerDone:
+				case <-done:
 					return
-				case t := <-c.ticker.C:
-					c.runDue(t)
+				case t := <-ticker.C:
+					c.runDue(t, done)
 				}
 			}
 		})
 	})
-	c.mux.Unlock()
 }
 
 // HasStarted checks whether the current Cron ticker has been started.
@@ -223,9 +228,13 @@ func (c *Cron) HasStarted() bool {
 }
 
 // runDue runs all registered jobs that are scheduled for the provided time.
-func (c *Cron) runDue(t time.Time) {
+func (c *Cron) runDue(t time.Time, done <-chan struct{}) {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
+
+	if c.tickerDone != done {
+		return
+	}
 
 	moment := NewMoment(t.In(c.timezone))
 

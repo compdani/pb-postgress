@@ -130,7 +130,7 @@ function extensionsDropdown(links) {
         t.div(
             {
                 id: "extensions-dropdown",
-                className: "dropdown sm left",
+                className: "dropdown sm nowrap left",
                 popover: "auto",
             },
             links.map((link) =>
