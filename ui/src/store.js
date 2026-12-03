@@ -74,6 +74,8 @@ window.app.store = store({
         },
     ],
 
+    headerExtensionLinks: [],
+
     settingsNavGroups: {
         System: [
             {

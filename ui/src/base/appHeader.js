@@ -32,7 +32,8 @@ export function appHeader() {
                     className: "app-main-nav",
                 },
                 () => {
-                    return app.store.headerLinks.map((link) => {
+                    const extensions = app.store.headerExtensionLinks;
+                    const links = app.store.headerLinks.map((link) => {
                         const isLocal = link.href.startsWith("#/");
 
                         return t.a(
@@ -41,7 +42,10 @@ export function appHeader() {
                                 target: () => !isLocal ? "_blank" : undefined,
                                 rel: () => !isLocal ? "noopener noreferrer" : undefined,
                                 className: (el) => {
-                                    const isActive = link.isActive?.(el) || app.utils.isActivePath(link.href);
+                                    const isActive = link.isActive?.(el) || (
+                                        app.utils.isActivePath(link.href)
+                                        && !(link.href === "#/settings" && extensions.some(isExtensionPageActive))
+                                    );
                                     return `header-link ${isActive ? "active" : ""}`;
                                 },
                             },
@@ -53,6 +57,14 @@ export function appHeader() {
                             t.span({ className: "txt" }, () => link.label),
                         );
                     });
+
+                    if (extensions.length) {
+                        const collectionsIndex = app.store.headerLinks.findIndex((link) =>
+                            link.href === "#/collections"
+                        );
+                        links.splice(collectionsIndex + 1, 0, ...extensionsDropdown(extensions));
+                    }
+                    return links;
                 },
             ),
             t.div({ className: "flex-fill app-header-separator" }),
@@ -97,6 +109,44 @@ export function appHeader() {
             ),
         );
     };
+}
+
+function isExtensionPageActive(link) {
+    return app.utils.isActivePath(link.href, false);
+}
+
+function extensionsDropdown(links) {
+    return [
+        t.button(
+            {
+                type: "button",
+                className: () => `header-link ${links.some(isExtensionPageActive) ? "active" : ""}`,
+                "html-popovertarget": "extensions-dropdown",
+            },
+            t.i({ className: "ri-puzzle-line", ariaHidden: true }),
+            t.span({ className: "txt" }, "Extensions"),
+            t.i({ className: "ri-arrow-drop-down-line", ariaHidden: true }),
+        ),
+        t.div(
+            {
+                id: "extensions-dropdown",
+                className: "dropdown sm left",
+                popover: "auto",
+            },
+            links.map((link) =>
+                t.a(
+                    {
+                        href: link.href,
+                        className: () => `dropdown-item ${isExtensionPageActive(link) ? "active" : ""}`,
+                        ariaCurrent: () => isExtensionPageActive(link) ? "page" : null,
+                        onclick: (e) => e.currentTarget.closest(".dropdown").hidePopover(),
+                    },
+                    link.icon ? t.i({ className: link.icon, ariaHidden: true }) : null,
+                    t.span({ className: "txt" }, link.label),
+                )
+            ),
+        ),
+    ];
 }
 
 function colorSchemeButton() {

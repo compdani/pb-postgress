@@ -7,8 +7,8 @@ Although it could be used independently, it is intended to be embedded and exten
 as part of the PgBase app executable (hence the `dist` directory and `embed.go` file).
 
 > [!WARNING]
-> Most dashboard internals are experimental. The settings-page helper below is
-> available in PgBase.
+> Most dashboard internals are experimental. The extension page helpers below
+> are available in PgBase.
 
 ## Add an app settings page
 
@@ -47,17 +47,35 @@ app.routes.settingsPage(
 );
 ```
 
-The page appears under **Settings → Extensions** and has its own bookmarkable
-URL at `/_/#/settings/extensions/property-notifications`. The renderer may
+The page appears only under **Settings → Extensions** by default and has its
+own bookmarkable URL at `/_/#/settings/extensions/property-notifications`. The renderer may
 return an element or a promise for one. Use `app.pb.send(...)` to load and save
 settings through your app's own API routes. Bind those routes with
 `apis.RequireSuperuserAuth()` and keep settings validation and persistence in
 the app. The dashboard serves extension assets publicly, so keep secrets and
 private configuration out of the bundled files.
 
-For a standalone dashboard page, use `app.routes.superuserOnly(path, render)`
-from the same extension script. Dashboard extensions run as trusted code in
-the superuser UI and share its authenticated PocketBase client.
+### Add pages to the Extensions dropdown
+
+The Settings sidebar and the top navigation's **Extensions** dropdown have
+independent page lists. In the same plugin, keep the notifications page above
+in Settings and register a separate jobs page in the dropdown. Its renderer
+returns the full page below the dashboard header.
+
+```js
+app.routes.extensionPage(
+    { id: "property-jobs", label: "Property jobs", icon: "ri-task-line" },
+    () => t.div({ className: "page" }, t.div({ className: "page-content" }, "Property jobs")),
+);
+```
+
+The Extensions dropdown appears between **Collections** and **Logs** as soon
+as an extension registers a page there. Standalone pages use
+`/_/#/extensions/<id>`. To deliberately link to the same settings page from
+both menus, pass `inExtensions: true` to `app.routes.settingsPage()`.
+
+Dashboard extensions run as trusted code in the superuser UI and share its
+authenticated PocketBase client.
 
 ## Development
 

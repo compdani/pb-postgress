@@ -94,23 +94,12 @@ app.routes.superuserOnly = function(path, handler) {
  * Adds a page under Settings → Extensions before the router starts.
  * Use an app-specific ID, such as "property-notifications".
  *
- * @param {{id: string, label: string, icon?: string}} options
+ * @param {{id: string, label: string, icon?: string, inExtensions?: boolean}} options
  * @param {RouteHandler} render Renders the page content inside the Settings layout.
  * @return {string} The dashboard hash path.
  */
-app.routes.settingsPage = function({ id, label, icon }, render) {
-    if (typeof id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
-        throw new Error("settings page ID must be a lowercase slug");
-    }
-    if (typeof label !== "string" || !label.trim() || typeof render !== "function") {
-        throw new Error("settings page requires a label and render function");
-    }
-
-    const href = "#/settings/extensions/" + id;
-    if (Object.hasOwn(routeDefs, href)) {
-        throw new Error("settings page is already registered: " + id);
-    }
-
+app.routes.settingsPage = function({ id, label, icon, inExtensions }, render) {
+    const href = extensionRoutePath("#/settings/extensions/", id, label, render);
     app.routes.superuserOnly(href, async (route) => {
         const content = await render(route);
         app.store.title = label;
@@ -132,10 +121,47 @@ app.routes.settingsPage = function({ id, label, icon }, render) {
         );
     });
 
+    const link = { href, label, icon };
     const groups = app.store.settingsNavGroups;
-    groups.Extensions = [...(groups.Extensions ?? []), { href, label, icon }];
+    groups.Extensions = [...(groups.Extensions ?? []), link];
+    if (inExtensions) {
+        app.store.headerExtensionLinks.push(link);
+    }
     return href;
 };
+
+/**
+ * Adds a standalone superuser page to the Extensions dropdown.
+ *
+ * @param {{id: string, label: string, icon?: string}} options
+ * @param {RouteHandler} render Renders the full page below the dashboard header.
+ * @return {string} The dashboard hash path.
+ */
+app.routes.extensionPage = function({ id, label, icon }, render) {
+    const href = extensionRoutePath("#/extensions/", id, label, render);
+    app.routes.superuserOnly(href, async (route) => {
+        const page = await render(route);
+        app.store.title = label;
+        return page;
+    });
+    app.store.headerExtensionLinks.push({ href, label, icon });
+    return href;
+};
+
+function extensionRoutePath(prefix, id, label, render) {
+    if (typeof id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
+        throw new Error("extension page ID must be a lowercase slug");
+    }
+    if (typeof label !== "string" || !label.trim() || typeof render !== "function") {
+        throw new Error("extension page requires a label and render function");
+    }
+
+    const href = prefix + id;
+    if (Object.hasOwn(routeDefs, href)) {
+        throw new Error("extension page is already registered: " + id);
+    }
+    return href;
+}
 
 /**
  * Registers a new route with a blank layout.
