@@ -17,6 +17,9 @@ func TestUIExtensions_Mainjs(t *testing.T) {
 		if ct := res.Header.Get("content-type"); ct != expected {
 			t.Fatalf("Expected response Content-Type %q, got %q", expected, ct)
 		}
+		if cacheControl := res.Header.Get("Cache-Control"); cacheControl != "no-store" {
+			t.Fatalf("Expected response Cache-Control %q, got %q", "no-store", cacheControl)
+		}
 	}
 
 	oldDistDirFS := ui.DistDirFS
@@ -56,7 +59,7 @@ func TestUIExtensions_Mainjs(t *testing.T) {
 		{
 			Name:   "with extensions",
 			Method: http.MethodGet,
-			URL:    "/_/extensions.js",
+			URL:    "/_/extensions.js?v=2",
 			TestAppFactory: func(t testing.TB) *tests.TestApp {
 				app, err := tests.NewTestApp(t)
 				if err != nil {

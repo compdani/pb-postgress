@@ -9,9 +9,6 @@ const LAST_ACTIVE_STORAGE_KEY = "pbLastActiveCollection";
 export function pageCollections(route) {
     const uniqueId = "page_collections_" + app.utils.randomString();
 
-    app.store.activeCollection = route.query[COLLECTION_QUERY_KEY]?.[0]
-        || window.localStorage.getItem(LAST_ACTIVE_STORAGE_KEY);
-
     const pageData = store({
         reset: null,
         suggestReset: false,
@@ -57,7 +54,7 @@ export function pageCollections(route) {
         pageData.reset = Date.now();
     }
 
-    const watchers = [
+    const watchPage = () => [
         watch(
             () => (app.store.activeCollection?.name || "") + (app.store.activeCollection?.updated || ""),
             (newVal, oldVal) => {
@@ -169,11 +166,17 @@ export function pageCollections(route) {
         },
     };
 
+    let watchers;
     return t.div(
         {
             pbEvent: "pageCollections",
             className: "page",
             onmount: () => {
+                app.store.activeCollection = route.query[COLLECTION_QUERY_KEY]?.[0]
+                    || window.localStorage.getItem(LAST_ACTIVE_STORAGE_KEY);
+                // The initial watchers normalize the hash query after the router commits the page.
+                watchers = watchPage();
+
                 // refresh if necesser the cached collections in the background
                 if (!app.store.isLoadingCollections) {
                     app.store.silentlyReloadCollections();
@@ -186,7 +189,7 @@ export function pageCollections(route) {
             onunmount: () => {
                 app.pb.cancelRequest(uniqueId);
 
-                watchers.forEach((w) => w?.unwatch());
+                watchers?.forEach((w) => w?.unwatch());
 
                 for (let event in documentEvents) {
                     document.removeEventListener(event, documentEvents[event]);

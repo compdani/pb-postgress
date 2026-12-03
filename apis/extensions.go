@@ -53,6 +53,7 @@ func bindUIExtensions(app core.App) {
 			//
 			// note: don't cache in memory to allow previewing changes without restart
 			uiGroup.GET("/extensions.js", func(re *core.RequestEvent) error {
+				re.Response.Header().Set("Cache-Control", "no-store")
 				buf := new(bytes.Buffer)
 
 				for _, ext := range se.UIExtensions {

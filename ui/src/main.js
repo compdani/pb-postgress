@@ -136,7 +136,8 @@ watch(
 // load extensions
 document.body.appendChild(t.script({
     type: "module", // allow top-level await
-    src: app.pb.buildURL("/_/extensions.js"),
+    // Bypass copies cached by older dashboards before the endpoint sent no-store.
+    src: app.pb.buildURL("/_/extensions.js?v=2"),
     onload: () => {
         app.store._ready = true;
     },
