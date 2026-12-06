@@ -182,7 +182,27 @@ func TestOAuth2ServerProvidersSignIn(t *testing.T) {
 func TestOAuth2ServerProvidersPopupSignIn(t *testing.T) {
 	t.Parallel()
 
+	redeemHostedProviderPopup(t, newHostedProvidersTestServer(t))
+}
+
+func TestHostedProviderStartDoesNotUseOAuth2Limit(t *testing.T) {
+	t.Parallel()
+
 	s := newHostedProvidersTestServer(t)
+	s.app.Settings().RateLimits.Enabled = true
+	s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
+		{Label: "users:authWithOAuth2", MaxRequests: 1, Duration: 60},
+	}
+
+	code := redeemHostedProviderPopup(t, s)
+	status, data := s.popupExchange(code, oauth2TestVerifier, popupTestOrigin)
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("Expected the redemption to use the authWithOAuth2 allowance, got %d: %v", status, data)
+	}
+}
+
+func redeemHostedProviderPopup(t *testing.T, s *oauth2TestServer) string {
+	t.Helper()
 
 	users, _ := s.app.FindCollectionByNameOrId("users")
 	users.OAuth2Server.Popup = core.OAuth2ServerPopupConfig{Enabled: true, Origins: []string{popupTestOrigin}}
@@ -199,10 +219,13 @@ func TestOAuth2ServerProvidersPopupSignIn(t *testing.T) {
 		t.Fatalf("expected a redirect to the OAuth2 redirect handler, got %d %s: %s", res.StatusCode, back, body)
 	}
 
-	status, data := s.popupExchange(back.Query().Get("code"), oauth2TestVerifier, popupTestOrigin)
-	if status != 200 || data["token"] == nil {
+	code := back.Query().Get("code")
+	status, data := s.popupExchange(code, oauth2TestVerifier, popupTestOrigin)
+	if status != http.StatusOK || data["token"] == nil {
 		t.Fatalf("auth-with-oauth2 (sso): %d %v", status, data)
 	}
+
+	return code
 }
 
 func TestOAuth2ServerPageIgnoresSSOProvider(t *testing.T) {

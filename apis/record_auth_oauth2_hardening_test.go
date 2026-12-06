@@ -322,7 +322,8 @@ func TestHostedSubmitAppliesEndpointPathRateLimit(t *testing.T) {
 			if tc.useID {
 				identifier = collection.Id
 			}
-			path := "/api/collections/" + identifier + "/auth-with-password"
+			collectionPath := "/api/collections/" + identifier
+			path := collectionPath + "/auth-with-password"
 			label := path
 			if tc.withMethod {
 				label = http.MethodPost + " " + path
@@ -340,11 +341,40 @@ func TestHostedSubmitAppliesEndpointPathRateLimit(t *testing.T) {
 
 			form := s.hardenedForm()
 			form.Set("password", "incorrect")
-			res := s.hosted(http.MethodPost, oauth2TestPath+"/authorize", form.Encode(), nil, nil)
+			res := s.hosted(http.MethodPost, collectionPath+"/oauth2-server/authorize", form.Encode(), nil, nil)
 			if res.Code != http.StatusTooManyRequests {
 				t.Fatalf("Expected the hosted form to share the counter for %q, got %d", label, res.Code)
 			}
 		})
+	}
+}
+
+func TestHostedSubmitRateLimitPrefersExactIdPathRule(t *testing.T) {
+	t.Parallel()
+
+	s := newHardenedOAuth2TestServer(t)
+	collection, err := s.app.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	collectionPath := "/api/collections/" + collection.Id
+	s.app.Settings().RateLimits.Enabled = true
+	s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
+		{Label: "POST /api/collections/users/", MaxRequests: 100, Duration: 60},
+		{Label: "POST " + collectionPath + "/auth-with-password", MaxRequests: 1, Duration: 60},
+	}
+
+	direct := s.hardenedRequest(http.MethodPost, collectionPath+"/auth-with-password",
+		`{"identity":"test@example.com","password":"incorrect"}`, map[string]string{"Content-Type": "application/json"})
+	if direct.Code != http.StatusBadRequest {
+		t.Fatalf("Expected the first request to reach password validation, got %d: %s", direct.Code, direct.Body)
+	}
+
+	form := s.hardenedForm()
+	form.Set("password", "incorrect")
+	res := s.hosted(http.MethodPost, collectionPath+"/oauth2-server/authorize", form.Encode(), nil, nil)
+	if res.Code != http.StatusTooManyRequests {
+		t.Fatalf("Expected the hosted form to share the exact ID path counter, got %d", res.Code)
 	}
 }
 
@@ -1212,28 +1242,19 @@ func TestHostedProviderSessionLifetime(t *testing.T) {
 	}
 }
 
-func TestHostedSubmitAppliesPasskeyAndProviderRateLimits(t *testing.T) {
+func TestHostedSubmitAppliesPasskeyRateLimit(t *testing.T) {
 	t.Parallel()
 
 	s := newHardenedOAuth2TestServer(t)
 	s.app.Settings().RateLimits.Enabled = true
+	s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
+		{Label: "users:authWithPasskey", MaxRequests: 0, Duration: 60},
+	}
 
-	for _, scenario := range []struct {
-		label string
-		field string
-		value string
-	}{
-		{"users:authWithPasskey", "passkey_session", "example"},
-		{"*:authWithOAuth2", "provider", hostedTestProvider},
-	} {
-		s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
-			{Label: scenario.label, MaxRequests: 0, Duration: 60},
-		}
-		form := s.hardenedForm()
-		form.Set(scenario.field, scenario.value)
-		res := s.hosted(http.MethodPost, oauth2TestPath+"/authorize", form.Encode(), nil, nil)
-		if res.Code != http.StatusTooManyRequests {
-			t.Errorf("%s: expected 429, got %d", scenario.label, res.Code)
-		}
+	form := s.hardenedForm()
+	form.Set("passkey_session", "example")
+	res := s.hosted(http.MethodPost, oauth2TestPath+"/authorize", form.Encode(), nil, nil)
+	if res.Code != http.StatusTooManyRequests {
+		t.Fatalf("Expected the authWithPasskey rule to apply to the hosted form, got %d", res.Code)
 	}
 }
