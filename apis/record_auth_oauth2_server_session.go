@@ -247,7 +247,7 @@ func oauth2ServerLogout(e *core.RequestEvent) error {
 
 	redirectURI := param("post_logout_redirect_uri")
 	if redirectURI != "" {
-		client, ok := findOAuth2ServerClient(e.App, collection, param("client_id"))
+		client, ok := collection.OAuth2Server.GetClient(param("client_id"))
 		if !ok || !client.HasRedirectURI(redirectURI) {
 			return renderOAuth2ServerPage(e, http.StatusBadRequest, oauth2ServerPageData{
 				AppName:    e.App.Settings().Meta.AppName,

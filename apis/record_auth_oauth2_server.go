@@ -527,11 +527,19 @@ func checkOAuth2HostedMethodRateLimit(e *core.RequestEvent, collection *core.Col
 		action, path = "authWithPassword", "auth-with-password"
 	}
 
-	// the same labels (in the same order) as the method endpoint
-	labels := []string{collection.Name + ":" + action, collection.Name + ":auth", "*:" + action, "*:auth"}
+	// Match the method endpoint's tag order, then its paths under either collection identifier.
+	methodTag := collection.Name + ":" + action
+	wildcardMethodTag := "*:" + action
+	labels := []string{methodTag, collection.Name + ":auth", wildcardMethodTag, "*:auth"}
+	pathLabels := make([]string, 0, 4)
+	for _, identifier := range []string{collection.Name, collection.Id} {
+		endpointPath := "/api/collections/" + identifier + "/" + path
+		pathLabels = append(pathLabels, http.MethodPost+" "+endpointPath, endpointPath)
+	}
 
-	rule, ok := e.App.Settings().RateLimits.FindRateLimitRule(labels, defaultRateLimitAudience(e)...)
-	if !ok || !strings.HasSuffix(rule.Label, ":"+action) {
+	rule, ok := e.App.Settings().RateLimits.FindRateLimitRule(append(labels, pathLabels...), defaultRateLimitAudience(e)...)
+	// Generic tags and path prefixes are handled by the hosted route's middleware.
+	if !ok || (rule.Label != methodTag && rule.Label != wildcardMethodTag && !slices.Contains(pathLabels, rule.Label)) {
 		return nil
 	}
 

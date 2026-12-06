@@ -299,6 +299,55 @@ func TestHostedSubmitSharesEndpointRateLimit(t *testing.T) {
 	}
 }
 
+func TestHostedSubmitAppliesEndpointPathRateLimit(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		useID      bool
+		withMethod bool
+	}{
+		{name: "collection name with method", withMethod: true},
+		{name: "collection name without method"},
+		{name: "collection ID with method", useID: true, withMethod: true},
+		{name: "collection ID without method", useID: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newHardenedOAuth2TestServer(t)
+			collection, err := s.app.FindCollectionByNameOrId("users")
+			if err != nil {
+				t.Fatal(err)
+			}
+			identifier := collection.Name
+			if tc.useID {
+				identifier = collection.Id
+			}
+			path := "/api/collections/" + identifier + "/auth-with-password"
+			label := path
+			if tc.withMethod {
+				label = http.MethodPost + " " + path
+			}
+			s.app.Settings().RateLimits.Enabled = true
+			s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
+				{Label: label, MaxRequests: 1, Duration: 60},
+			}
+
+			direct := s.hardenedRequest(http.MethodPost, path,
+				`{"identity":"test@example.com","password":"incorrect"}`, map[string]string{"Content-Type": "application/json"})
+			if direct.Code != http.StatusBadRequest {
+				t.Fatalf("Expected the first guess to be checked, got %d: %s", direct.Code, direct.Body)
+			}
+
+			form := s.hardenedForm()
+			form.Set("password", "incorrect")
+			res := s.hosted(http.MethodPost, oauth2TestPath+"/authorize", form.Encode(), nil, nil)
+			if res.Code != http.StatusTooManyRequests {
+				t.Fatalf("Expected the hosted form to share the counter for %q, got %d", label, res.Code)
+			}
+		})
+	}
+}
+
 func TestOAuth2ServerCollectionIdPaths(t *testing.T) {
 	t.Parallel()
 
@@ -1063,6 +1112,60 @@ func TestHostedLogoutConfirmation(t *testing.T) {
 	res = s.hosted(http.MethodPost, path+"?"+params.Encode(), "", nil, nil)
 	if res.Code != http.StatusOK || res.Header().Get("Location") != "" {
 		t.Fatalf("expected logout POST to use only form values, got %d %q", res.Code, res.Header().Get("Location"))
+	}
+}
+
+func TestLogoutRedirectOnlyForConfiguredClients(t *testing.T) {
+	t.Parallel()
+
+	s := newHardenedOAuth2TestServer(t)
+	collection, err := s.app.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	collection.OAuth2Server.Registration = core.OAuth2ServerRegistrationConfig{
+		Enabled:              true,
+		AllowedRedirectHosts: []string{"client.example.com"},
+	}
+	if err := s.app.Save(collection); err != nil {
+		t.Fatal(err)
+	}
+
+	const registeredRedirect = "https://client.example.com/callback"
+	reg := oauth2TestBody(t, s.hardenedRequest(http.MethodPost, oauth2TestPath+"/register",
+		`{"redirect_uris":["`+registeredRedirect+`"],"token_endpoint_auth_method":"none"}`,
+		map[string]string{"Content-Type": "application/json"}), http.StatusCreated)
+	clientID, _ := reg["client_id"].(string)
+	if clientID == "" {
+		t.Fatalf("Expected a registered client, got %v", reg)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		clientID     string
+		redirectURI  string
+		wantStatus   int
+		wantLocation string
+	}{
+		{"dynamically registered", clientID, registeredRedirect, http.StatusBadRequest, ""},
+		{"configured", oauth2TestClientId, oauth2TestRedirectURI, http.StatusFound, oauth2TestRedirectURI + "?state=bye"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := url.Values{
+				"client_id":                {tc.clientID},
+				"post_logout_redirect_uri": {tc.redirectURI},
+				"state":                    {"bye"},
+			}
+			res := s.hardenedRequest(http.MethodGet, oauth2TestPath+"/logout?"+query.Encode(), "",
+				map[string]string{"Sec-Fetch-Site": "same-origin"})
+			if location := res.Header().Get("Location"); res.Code != tc.wantStatus || location != tc.wantLocation {
+				t.Fatalf("Expected status %d and Location %q, got %d and %q",
+					tc.wantStatus, tc.wantLocation, res.Code, location)
+			}
+			if tc.wantStatus == http.StatusBadRequest && !strings.Contains(res.Body.String(), "The return address") {
+				t.Fatal("Expected the logout error page")
+			}
+		})
 	}
 }
 
