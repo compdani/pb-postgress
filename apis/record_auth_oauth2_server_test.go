@@ -91,6 +91,13 @@ func (s *oauth2TestServer) do(method, target string, body url.Values, header map
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
+	if method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/oauth2-server/authorize") {
+		origin := req.URL.Scheme + "://" + req.Host
+		if req.URL.Scheme == "" {
+			origin = "http://" + req.Host
+		}
+		req.Header.Set("Origin", origin)
+	}
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}

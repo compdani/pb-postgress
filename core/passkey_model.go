@@ -23,6 +23,14 @@ const (
 
 	// PasskeySessionDuration is how long a WebAuthn ceremony may take.
 	PasskeySessionDuration = 5 * time.Minute
+
+	// PasskeySessionKindOAuth2Provider is a pending external provider sign-in
+	// of the hosted OAuth2 server page (also stored in the sessions collection).
+	PasskeySessionKindOAuth2Provider = "oauth2Provider"
+
+	// OAuth2ProviderSessionDuration is how long an external provider sign-in
+	// of the hosted page may take (it may include the provider's own 2FA).
+	OAuth2ProviderSessionDuration = 15 * time.Minute
 )
 
 // HashPasskeyCredentialId returns the indexed representation of a raw WebAuthn credential id.
@@ -165,8 +173,12 @@ func (m *PasskeySession) Data() types.JSONRaw {
 func (m *PasskeySession) SetData(raw []byte)      { m.Set("data", types.JSONRaw(raw)) }
 func (m *PasskeySession) Created() types.DateTime { return m.GetDateTime("created") }
 
-// HasExpired checks whether the ceremony took longer than [PasskeySessionDuration].
+// HasExpired checks whether the ceremony took longer than [PasskeySessionDuration]
+// (or [OAuth2ProviderSessionDuration] for a pending provider sign-in).
 func (m *PasskeySession) HasExpired() bool {
+	if m.Kind() == PasskeySessionKindOAuth2Provider {
+		return time.Since(m.Created().Time()) > OAuth2ProviderSessionDuration
+	}
 	return time.Since(m.Created().Time()) > PasskeySessionDuration
 }
 
@@ -243,10 +255,21 @@ func (app *BaseApp) DeleteExpiredPasskeySessions() error {
 		return err
 	}
 
+	minValidProviderDate, err := types.ParseDateTime(time.Now().Add(-OAuth2ProviderSessionDuration))
+	if err != nil {
+		return err
+	}
+
 	items := []*Record{}
 
 	err = app.RecordQuery(CollectionNamePasskeySessions).
-		AndWhere(dbx.NewExp("[[created]] < {:date}", dbx.Params{"date": minValidDate})).
+		AndWhere(dbx.Or(
+			dbx.NewExp("[[kind]] != {:providerKind} AND [[created]] < {:date}", dbx.Params{
+				"providerKind": PasskeySessionKindOAuth2Provider,
+				"date":         minValidDate,
+			}),
+			dbx.NewExp("[[created]] < {:providerDate}", dbx.Params{"providerDate": minValidProviderDate}),
+		)).
 		All(&items)
 	if err != nil {
 		return err

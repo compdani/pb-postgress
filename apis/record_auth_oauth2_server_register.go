@@ -200,7 +200,7 @@ func oauth2ServerRootDiscovery(e *core.RequestEvent) error {
 	}
 	for _, col := range cols {
 		if col.IsAuth() && col.OAuth2Server.Enabled && col.OAuth2Server.RootDiscovery {
-			e.Request.SetPathValue("collection", col.Id)
+			e.Request.SetPathValue("collection", col.Name)
 			return oauth2ServerDiscovery(e)
 		}
 	}

@@ -28,7 +28,7 @@ import (
 
 const (
 	oauth2ServerProviderStatePrefix = "pbh_"
-	oauth2ServerProviderSessionKind = "oauth2Provider"
+	oauth2ServerProviderSessionKind = core.PasskeySessionKindOAuth2Provider
 	oauth2ServerProviderCookieName  = "pb_oauth2_provider_" // + the pending session id
 	oauth2ServerProviderCookiePath  = "/api/oauth2-redirect"
 )
@@ -49,21 +49,51 @@ type oauth2ServerProviderSession struct {
 
 	// Nonce binds the sign-in to the browser that started it (see the cookie).
 	Nonce string `json:"nonce"`
+
+	// Keep the public endpoint chosen at the start of the provider flow.
+	CollectionPath string `json:"collectionPath,omitempty"`
+	PublicBaseURL  string `json:"publicBaseURL,omitempty"`
 }
 
 // oauth2ServerBaseURL returns the public base url of the current request.
+//
+// Behind a TLS terminating proxy the request looks like plain http, so the public
+// scheme comes from the application URL (when it has the same host) or from the
+// proxy "X-Forwarded-Proto: https" header. The header can only upgrade the scheme
+// (a client spoofing it only changes the urls returned to itself).
+//
+// The result depends only on the deployment (not on the browser), so that the
+// issuer and the generated urls are the same for every request.
 func oauth2ServerBaseURL(e *core.RequestEvent) string {
-	// the application url knows the public scheme when running behind a proxy
-	if u, err := url.Parse(e.App.Settings().Meta.AppURL); err == nil && u.Host != "" && strings.EqualFold(u.Host, e.Request.Host) {
-		return u.Scheme + "://" + u.Host
+	// the public url of a flow started by another request (the provider callback)
+	if base, _ := e.Get(oauth2ServerPublicBaseURLKey).(string); base != "" {
+		return base
 	}
 
-	scheme := "http"
+	// a TLS request is always https (whatever the application url says)
 	if e.IsTLS() {
-		scheme = "https"
+		return "https://" + e.Request.Host
 	}
 
-	return scheme + "://" + e.Request.Host
+	// the application url knows the public scheme when running behind a proxy
+	// (the request host is kept as sent, eg. for exact provider callback urls)
+	if u, err := url.Parse(e.App.Settings().Meta.AppURL); err == nil && u.Host != "" &&
+		sameHost(u.Host, e.Request.Host, u.Scheme) &&
+		(u.Scheme == "https" || !isForwardedHTTPS(e)) {
+		return u.Scheme + "://" + e.Request.Host
+	}
+
+	if isForwardedHTTPS(e) {
+		return "https://" + e.Request.Host
+	}
+
+	return "http://" + e.Request.Host
+}
+
+// isForwardedHTTPS reports whether a proxy forwarded the request from https.
+func isForwardedHTTPS(e *core.RequestEvent) bool {
+	proto, _, _ := strings.Cut(e.Request.Header.Get("X-Forwarded-Proto"), ",")
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
 }
 
 // oauth2ServerPageProviders returns the OAuth2 providers that the hosted page can sign in with.
@@ -105,7 +135,8 @@ func oauth2ServerPageProviders(e *core.RequestEvent, collection *core.Collection
 // because it would only lead back to the page.
 func isOAuth2ServerOwnProvider(e *core.RequestEvent, collection *core.Collection, provider auth.Provider) bool {
 	u, err := url.Parse(provider.AuthURL())
-	if err != nil || u.Path != oauth2ServerCollectionAPIURL(collection)+"/oauth2-server/authorize" {
+	if err != nil || (u.Path != "/api/collections/"+url.PathEscape(collection.Name)+"/oauth2-server/authorize" &&
+		u.Path != "/api/collections/"+url.PathEscape(collection.Id)+"/oauth2-server/authorize") {
 		return false
 	}
 
@@ -165,12 +196,14 @@ func oauth2ServerProviderStart(
 	}
 
 	pending := oauth2ServerProviderSession{
-		Params:      params,
-		Provider:    config.Name,
-		RedirectURL: oauth2ServerBaseURL(e) + "/api/oauth2-redirect",
-		Nonce:       security.RandomString(40),
+		Params:         params,
+		Provider:       config.Name,
+		Nonce:          security.RandomString(40),
+		CollectionPath: oauth2ServerCollectionPath(e, collection),
+		PublicBaseURL:  oauth2ServerBaseURL(e),
 	}
 
+	pending.RedirectURL = pending.PublicBaseURL + "/api/oauth2-redirect"
 	provider.SetRedirectURL(pending.RedirectURL)
 
 	urlOpts := []oauth2.AuthCodeOption{}
@@ -201,7 +234,7 @@ func oauth2ServerProviderStart(
 		return e.InternalServerError("Failed to start the sign-in.", err)
 	}
 
-	e.SetCookie(oauth2ServerProviderCookie(e, session.Id, pending.Nonce, int(core.PasskeySessionDuration.Seconds())))
+	e.SetCookie(oauth2ServerProviderCookie(e, session.Id, pending.Nonce, int(core.OAuth2ProviderSessionDuration.Seconds())))
 
 	return e.Redirect(http.StatusSeeOther, provider.BuildAuthURL(oauth2ServerProviderStatePrefix+session.Id, urlOpts...))
 }
@@ -244,8 +277,6 @@ func oauth2ServerProviderCallback(e *core.RequestEvent, sessionId string, data o
 	if err != nil || pending.Nonce == "" || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(pending.Nonce)) != 1 {
 		return invalid("missing or invalid browser cookie")
 	}
-	e.SetCookie(oauth2ServerProviderCookie(e, session.Id, "", -1))
-
 	// single use
 	consumed, err := e.App.ConsumePasskeySession(session)
 	if err != nil {
@@ -258,6 +289,16 @@ func oauth2ServerProviderCallback(e *core.RequestEvent, sessionId string, data o
 	collection, err := e.App.FindCachedCollectionByNameOrId(session.CollectionRef())
 	if err != nil || !collection.IsAuth() || !collection.OAuth2Server.Enabled || !collection.OAuth2.Enabled {
 		return invalid("missing or not configured collection")
+	}
+
+	if pending.PublicBaseURL != "" {
+		e.Set(oauth2ServerPublicBaseURLKey, pending.PublicBaseURL)
+	}
+
+	e.SetCookie(oauth2ServerProviderCookie(e, session.Id, "", -1))
+
+	if pending.CollectionPath == collection.Id {
+		e.Set(oauth2ServerCollectionPathKey, collection.Id)
 	}
 
 	client, authErr := pending.Params.validate(e, collection)

@@ -182,7 +182,54 @@ func TestOAuth2ServerProvidersSignIn(t *testing.T) {
 func TestOAuth2ServerProvidersPopupSignIn(t *testing.T) {
 	t.Parallel()
 
+	redeemHostedProviderPopup(t, newHostedProvidersTestServer(t))
+}
+
+func TestHostedProviderStartDoesNotUseOAuth2Limit(t *testing.T) {
+	t.Parallel()
+
 	s := newHostedProvidersTestServer(t)
+	s.app.Settings().RateLimits.Enabled = true
+	s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
+		{Label: "users:authWithOAuth2", MaxRequests: 1, Duration: 60},
+	}
+
+	code := redeemHostedProviderPopup(t, s)
+	status, data := s.popupExchange(code, oauth2TestVerifier, popupTestOrigin)
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("Expected the redemption to use the authWithOAuth2 allowance, got %d: %v", status, data)
+	}
+}
+
+func TestHostedProviderStartUsesGenericAuthLimit(t *testing.T) {
+	t.Parallel()
+
+	s := newHostedProvidersTestServer(t)
+	s.app.Settings().RateLimits.Enabled = true
+	s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
+		{Label: "*:auth", MaxRequests: 1, Duration: 60},
+	}
+	users, _ := s.app.FindCollectionByNameOrId("users")
+	users.OAuth2Server.Popup = core.OAuth2ServerPopupConfig{Enabled: true, Origins: []string{popupTestOrigin}}
+	if err := s.app.Save(users); err != nil {
+		t.Fatal(err)
+	}
+
+	s.startProvider(popupTestParams(nil), hostedTestProvider)
+
+	form := url.Values{}
+	for k, v := range popupTestParams(nil) {
+		form[k] = v
+	}
+	form.Set("provider", hostedTestProvider)
+	res := s.do(http.MethodPost, "/api/collections/users/oauth2-server/authorize", form, nil)
+	if res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("Expected the *:auth rule to limit provider starts, got %d", res.StatusCode)
+	}
+}
+
+func redeemHostedProviderPopup(t *testing.T, s *oauth2TestServer) string {
+	t.Helper()
 
 	users, _ := s.app.FindCollectionByNameOrId("users")
 	users.OAuth2Server.Popup = core.OAuth2ServerPopupConfig{Enabled: true, Origins: []string{popupTestOrigin}}
@@ -199,10 +246,13 @@ func TestOAuth2ServerProvidersPopupSignIn(t *testing.T) {
 		t.Fatalf("expected a redirect to the OAuth2 redirect handler, got %d %s: %s", res.StatusCode, back, body)
 	}
 
-	status, data := s.popupExchange(back.Query().Get("code"), oauth2TestVerifier, popupTestOrigin)
-	if status != 200 || data["token"] == nil {
+	code := back.Query().Get("code")
+	status, data := s.popupExchange(code, oauth2TestVerifier, popupTestOrigin)
+	if status != http.StatusOK || data["token"] == nil {
 		t.Fatalf("auth-with-oauth2 (sso): %d %v", status, data)
 	}
+
+	return code
 }
 
 func TestOAuth2ServerPageIgnoresSSOProvider(t *testing.T) {
@@ -349,8 +399,7 @@ func TestOAuth2ServerProvidersCrossSitePost(t *testing.T) {
 		{"same-site (sibling) fetch metadata", map[string]string{"Sec-Fetch-Site": "same-site"}, 403},
 		{"foreign origin", map[string]string{"Origin": "https://evil.example.com"}, 403},
 		{"null origin", map[string]string{"Origin": "null"}, 403},
-		// a same-origin form post under a no-referrer policy sends "Origin: null" with same-origin fetch metadata
-		{"null origin with same-origin fetch metadata", map[string]string{"Origin": "null", "Sec-Fetch-Site": "same-origin"}, 303},
+		{"null origin with same-origin fetch metadata", map[string]string{"Origin": "null", "Sec-Fetch-Site": "same-origin"}, 403},
 		{"null origin with cross-site fetch metadata", map[string]string{"Origin": "null", "Sec-Fetch-Site": "cross-site"}, 403},
 		{"same host other scheme", map[string]string{"Origin": "https://example.com"}, 403},
 		{"same-origin fetch metadata", map[string]string{"Sec-Fetch-Site": "same-origin"}, 303},

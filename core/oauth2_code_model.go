@@ -92,6 +92,25 @@ func (m *OAuth2Code) SetCodeChallengeMethod(v string) {
 }
 func (m *OAuth2Code) Created() types.DateTime { return m.GetDateTime("created") }
 
+// AuthTime returns when the user authenticated (unix seconds)
+// or 0 when it isn't known.
+func (m *OAuth2Code) AuthTime() int64 { return m.GetInt64("authTime") }
+
+// SetAuthTime sets when the user authenticated (a zero time means unknown).
+func (m *OAuth2Code) SetAuthTime(t time.Time) {
+	if t.IsZero() {
+		m.Set("authTime", 0)
+		return
+	}
+	m.Set("authTime", t.Unix())
+}
+
+// Issuer returns the issuer identifier the code was issued under.
+func (m *OAuth2Code) Issuer() string { return m.GetString("issuer") }
+
+// SetIssuer sets the issuer identifier the code was issued under.
+func (m *OAuth2Code) SetIssuer(issuer string) { m.Set("issuer", issuer) }
+
 // SetCode stores the hash of the provided raw authorization code.
 func (m *OAuth2Code) SetCode(code string) {
 	m.Set("codeHash", HashOAuth2Code(code))

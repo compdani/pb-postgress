@@ -1,5 +1,9 @@
 ## Unreleased (upstream v0.42.x backports)
 
+- Hosted OAuth2 sign-in and logout forms require an `Origin` header matching the public origin. HTTPS reverse proxies must preserve the public `Host` and forward `X-Forwarded-Proto: https` or use a same-host HTTPS Application URL. Otherwise, HTTPS form posts are rejected.
+- OAuth2 issuers default to the public origin the client uses. The issuer and sign-in time are carried through the authorization code exchange. Cross-site logout requests require confirmation, and hosted sign-in shares the direct authentication endpoints' method-specific rate limits.
+- Passkey configurations with custom origins require an RP ID. Starting passkey sign-in no longer writes to the database. Verified challenges can be used only once.
+
 - Fixed sign-in failing with 401 when the client still has a stale token stored. The sign-in and account recovery endpoints (`auth-methods`, `auth-with-*`, `request-otp`, `request-passkey`, password reset, verification and email change confirmation) and the `@oauth2` realtime subscription ignore an unknown or expired `Authorization` token. All other endpoints still reject it.
 - Fixed the layout of the OAuth2 server registration settings and the public client checkbox in the dashboard.
 - **Removed MySQL support.** PostgreSQL is now the only supported database. `--dbDriver` / `PB_DB_DRIVER` are optional and accept only `postgres` (a `db.json` with `"driver":"postgres"` keeps working); `mysql` is rejected at startup and in the installer, which no longer shows a driver choice. The same applies to `cmd/bucket`. The `github.com/go-sql-driver/mysql` driver is no longer compiled in. Removed exported MySQL helpers: `core.DialectMySQL`, `dbutils.JSONEachMySQL`, `dbutils.JSONArrayLengthMySQL`, `dbutils.JSONExtractMySQL` and `search.MySQLTokenFunctions`; `fileschema.Hosts` / `fileschema.Changes` no longer take a driver argument. `MigrationsPreview.Preview` is always `true`.
