@@ -105,12 +105,7 @@ func isOAuth2ServerPopupOrigin(e *core.RequestEvent, collection *core.Collection
 			hostname = h
 		}
 		if isLoopbackHostname(hostname) {
-			scheme := "http"
-			if e.IsTLS() {
-				scheme = "https"
-			}
-
-			return scheme+"://"+strings.ToLower(host) == origin
+			return normalizedOrigin(oauth2ServerBaseURL(e)) == origin
 		}
 	}
 
@@ -124,11 +119,8 @@ func oauth2ServerPopupRedirectURL(e *core.RequestEvent) string {
 	return oauth2ServerBaseURL(e) + "/api/oauth2-redirect"
 }
 
-// isOAuth2ServerPopupRedirectURL reports whether uri is this server OAuth2 redirect handler.
-//
-// The SDK builds it from the url the frontend uses to reach the server, so behind a TLS
-// terminating proxy (where the request looks like plain http) it is https while
-// oauth2ServerPopupRedirectURL may not know it. The host must still be this server.
+// isOAuth2ServerPopupRedirectURL reports whether uri is this server OAuth2 redirect
+// handler at the public origin of the server (see [oauth2ServerBaseURL]).
 func isOAuth2ServerPopupRedirectURL(e *core.RequestEvent, uri string) bool {
 	if strings.EqualFold(uri, oauth2ServerPopupRedirectURL(e)) {
 		return true
@@ -139,11 +131,9 @@ func isOAuth2ServerPopupRedirectURL(e *core.RequestEvent, uri string) bool {
 		return false
 	}
 
-	if !strings.EqualFold(u.Host, e.Request.Host) {
-		return false
-	}
+	origin := normalizedOrigin(u.Scheme + "://" + u.Host)
 
-	return u.Scheme == "https" || (u.Scheme == "http" && isLoopbackHostname(u.Hostname()))
+	return origin != "" && origin == normalizedOrigin(oauth2ServerBaseURL(e))
 }
 
 // oauth2ServerRequestOrigin returns the origin of the frontend that made the request.
@@ -198,7 +188,7 @@ func oauth2ServerSSOProviderInfo(e *core.RequestEvent, collection *core.Collecti
 	query.Set("code_challenge_method", info.CodeChallengeMethod)
 
 	// the SDK appends the (encoded) redirect url
-	info.AuthURL = oauth2ServerBaseURL(e) + oauth2ServerCollectionAPIURL(collection) + "/oauth2-server/authorize?" +
+	info.AuthURL = oauth2ServerBaseURL(e) + oauth2ServerCollectionAPIURL(e, collection) + "/oauth2-server/authorize?" +
 		query.Encode() + "&redirect_uri="
 	info.AuthUrl = info.AuthURL
 

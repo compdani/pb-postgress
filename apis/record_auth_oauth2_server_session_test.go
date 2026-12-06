@@ -167,7 +167,7 @@ func TestOAuth2ServerRememberedSignIn(t *testing.T) {
 
 	// sign out with a registered return address
 	res = s.do(http.MethodGet, "/api/collections/users/oauth2-server/logout?client_id="+oauth2TestClientId+
-		"&post_logout_redirect_uri="+url.QueryEscape(oauth2TestRedirectURI)+"&state=bye", nil, nil)
+		"&post_logout_redirect_uri="+url.QueryEscape(oauth2TestRedirectURI)+"&state=bye", nil, map[string]string{"Sec-Fetch-Site": "same-origin"})
 	if res.StatusCode != http.StatusFound || !strings.HasPrefix(res.Header.Get("Location"), oauth2TestRedirectURI+"?state=bye") {
 		t.Fatalf("unexpected logout redirect %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
@@ -183,7 +183,7 @@ func TestOAuth2ServerRememberedSignIn(t *testing.T) {
 
 	// unregistered return addresses are not followed
 	res = s.do(http.MethodGet, "/api/collections/users/oauth2-server/logout?client_id="+oauth2TestClientId+
-		"&post_logout_redirect_uri="+url.QueryEscape("https://evil.example.com/"), nil, nil)
+		"&post_logout_redirect_uri="+url.QueryEscape("https://evil.example.com/"), nil, map[string]string{"Sec-Fetch-Site": "same-origin"})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected unregistered logout redirect to be refused, got %d", res.StatusCode)
 	}

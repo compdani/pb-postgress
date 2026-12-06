@@ -19,6 +19,7 @@ type PasskeyConfig struct {
 	//
 	// Passkeys are bound to it, so changing it invalidates all existing passkeys.
 	// Leave empty to use the hostname of the application URL setting.
+	// Required when custom origins are configured.
 	RPID string `form:"rpId" json:"rpId"`
 
 	// RPName is the relying party name shown by some authenticators.
@@ -38,7 +39,9 @@ func (c PasskeyConfig) Validate() error {
 	}
 
 	return validation.ValidateStruct(&c,
-		validation.Field(&c.RPID, validation.When(c.RPID != "localhost", is.Domain)),
+		validation.Field(&c.RPID,
+			validation.When(len(c.Origins) > 0, validation.Required),
+			validation.When(c.RPID != "localhost", is.Domain)),
 		validation.Field(&c.RPName, validation.Length(0, 255)),
 		validation.Field(&c.Origins, validation.Each(validation.By(checkPasskeyOrigin))),
 	)

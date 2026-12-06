@@ -3,6 +3,7 @@ package apis
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -27,8 +28,8 @@ func oauth2ServerSessionCookieName(collection *core.Collection) string {
 	return "pb_oauth2_session_" + collection.Id
 }
 
-func oauth2ServerSessionCookiePath(collection *core.Collection) string {
-	return oauth2ServerCollectionAPIURL(collection) + "/oauth2-server"
+func oauth2ServerSessionCookiePath(e *core.RequestEvent, collection *core.Collection) string {
+	return oauth2ServerCollectionAPIURL(e, collection) + "/oauth2-server"
 }
 
 func oauth2ServerSessionKey(record *core.Record) string {
@@ -36,11 +37,13 @@ func oauth2ServerSessionKey(record *core.Record) string {
 }
 
 func oauth2ServerSecureCookie(e *core.RequestEvent) bool {
-	return e.IsTLS() || strings.HasPrefix(strings.ToLower(e.App.Settings().Meta.AppURL), "https://")
+	return e.IsTLS() || isForwardedHTTPS(e) ||
+		strings.HasPrefix(oauth2ServerBaseURL(e), "https://") ||
+		strings.HasPrefix(strings.ToLower(e.App.Settings().Meta.AppURL), "https://")
 }
 
 // setOAuth2ServerSession remembers the signed in record (if enabled for the collection).
-func setOAuth2ServerSession(e *core.RequestEvent, collection *core.Collection, record *core.Record) {
+func setOAuth2ServerSession(e *core.RequestEvent, collection *core.Collection, record *core.Record, authTime time.Time) {
 	duration := collection.OAuth2Server.SessionDurationTime()
 	if duration <= 0 {
 		return
@@ -50,7 +53,7 @@ func setOAuth2ServerSession(e *core.RequestEvent, collection *core.Collection, r
 		core.TokenClaimType:         oauth2ServerSessionTokenType,
 		core.TokenClaimId:           record.Id,
 		core.TokenClaimCollectionId: collection.Id,
-		"authTime":                  time.Now().Unix(),
+		"authTime":                  authTime.Unix(),
 	}, oauth2ServerSessionKey(record), duration)
 	if err != nil {
 		e.App.Logger().Warn("[oauth2Server] Failed to create the sign-in session", "error", err)
@@ -60,7 +63,7 @@ func setOAuth2ServerSession(e *core.RequestEvent, collection *core.Collection, r
 	http.SetCookie(e.Response, &http.Cookie{
 		Name:     oauth2ServerSessionCookieName(collection),
 		Value:    token,
-		Path:     oauth2ServerSessionCookiePath(collection),
+		Path:     oauth2ServerSessionCookiePath(e, collection),
 		MaxAge:   int(duration.Seconds()),
 		HttpOnly: true,
 		Secure:   oauth2ServerSecureCookie(e),
@@ -70,51 +73,64 @@ func setOAuth2ServerSession(e *core.RequestEvent, collection *core.Collection, r
 
 // clearOAuth2ServerSession forgets the remembered sign-in.
 func clearOAuth2ServerSession(e *core.RequestEvent, collection *core.Collection) {
-	http.SetCookie(e.Response, &http.Cookie{
-		Name:     oauth2ServerSessionCookieName(collection),
-		Value:    "",
-		Path:     oauth2ServerSessionCookiePath(collection),
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   oauth2ServerSecureCookie(e),
-		SameSite: http.SameSiteLaxMode,
-	})
+	// the cookie path depends on the collection identifier (name or id)
+	// used to sign in, so both are cleared
+	for _, identifier := range []string{collection.Name, collection.Id} {
+		http.SetCookie(e.Response, &http.Cookie{
+			Name:     oauth2ServerSessionCookieName(collection),
+			Value:    "",
+			Path:     "/api/collections/" + url.PathEscape(identifier) + "/oauth2-server",
+			MaxAge:   -1,
+			HttpOnly: true,
+			Secure:   oauth2ServerSecureCookie(e),
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
 }
 
-// readOAuth2ServerSession returns the remembered record (if any and still valid).
-func readOAuth2ServerSession(e *core.RequestEvent, collection *core.Collection) *core.Record {
+// readOAuth2ServerSession returns the remembered record and sign-in time.
+func readOAuth2ServerSession(e *core.RequestEvent, collection *core.Collection) (*core.Record, time.Time) {
 	if collection.OAuth2Server.SessionDuration <= 0 {
-		return nil
+		return nil, time.Time{}
 	}
 
 	cookie, err := e.Request.Cookie(oauth2ServerSessionCookieName(collection))
 	if err != nil || cookie.Value == "" {
-		return nil
+		return nil, time.Time{}
 	}
 
 	claims, err := security.ParseUnverifiedJWT(cookie.Value)
 	if err != nil {
-		return nil
+		return nil, time.Time{}
 	}
 
 	id, _ := claims[core.TokenClaimId].(string)
 	collectionId, _ := claims[core.TokenClaimCollectionId].(string)
 	tokenType, _ := claims[core.TokenClaimType].(string)
 	if id == "" || collectionId != collection.Id || tokenType != oauth2ServerSessionTokenType {
-		return nil
+		return nil, time.Time{}
 	}
 
 	record, err := e.App.FindRecordById(collection, id)
 	if err != nil {
-		return nil
+		return nil, time.Time{}
 	}
 
 	// verifies the signature and expiration
 	if _, err := security.ParseJWT(cookie.Value, oauth2ServerSessionKey(record)); err != nil {
-		return nil
+		return nil, time.Time{}
 	}
 
-	return record
+	timestamp, ok := claims["authTime"].(float64)
+	if !ok || timestamp <= 0 {
+		return nil, time.Time{}
+	}
+
+	authTime := time.Unix(int64(timestamp), 0)
+	if time.Since(authTime) >= collection.OAuth2Server.SessionDurationTime() {
+		return nil, time.Time{}
+	}
+	return record, authTime
 }
 
 // checkOAuth2ServerSignIn applies the collection sign-in constraints and
@@ -140,7 +156,7 @@ func checkOAuth2ServerSignIn(e *core.RequestEvent, collection *core.Collection, 
 
 // issueOAuth2ServerCode creates an authorization code for the record and
 // returns the client redirect url carrying it.
-func issueOAuth2ServerCode(e *core.RequestEvent, collection *core.Collection, client core.OAuth2ServerClient, params oauth2ServerAuthorizeParams, record *core.Record) (string, error) {
+func issueOAuth2ServerCode(e *core.RequestEvent, collection *core.Collection, client core.OAuth2ServerClient, params oauth2ServerAuthorizeParams, record *core.Record, authTime time.Time) (string, error) {
 	rawCode := security.RandomString(48)
 
 	code := core.NewOAuth2Code(e.App)
@@ -159,6 +175,8 @@ func issueOAuth2ServerCode(e *core.RequestEvent, collection *core.Collection, cl
 	}
 	code.SetCodeChallenge(params.CodeChallenge)
 	code.SetCodeChallengeMethod(params.CodeChallengeMethod)
+	code.SetAuthTime(authTime)
+	code.SetIssuer(oauth2ServerIssuer(e, collection))
 	if err := e.App.Save(code); err != nil {
 		return "", err
 	}
@@ -166,7 +184,7 @@ func issueOAuth2ServerCode(e *core.RequestEvent, collection *core.Collection, cl
 	return oauth2ServerRedirectURL(params.RedirectURI, map[string]string{
 		"code":  rawCode,
 		"state": params.State,
-		"iss":   oauth2ServerIssuer(e, collection),
+		"iss":   code.Issuer(),
 	}), nil
 }
 
@@ -195,12 +213,41 @@ func oauth2ServerLogout(e *core.RequestEvent) error {
 		return err
 	}
 
+	param := func(name string) string {
+		if e.Request.Method == http.MethodPost {
+			return e.Request.PostFormValue(name)
+		}
+		return e.Request.URL.Query().Get(name)
+	}
+
+	if e.Request.Method == http.MethodPost {
+		if !isOAuth2ServerSameSitePost(e) {
+			return e.ForbiddenError("The sign-out request must come from this site.", nil)
+		}
+	} else if site := e.Request.Header.Get("Sec-Fetch-Site"); site != "same-origin" && site != "none" {
+		// a cross-site (or unknown) GET could be a forced sign-out (eg. <img src>),
+		// so the user confirms it with a same-site post
+		fields := map[string]string{}
+		for _, name := range []string{"client_id", "post_logout_redirect_uri", "state"} {
+			if v := param(name); v != "" {
+				fields[name] = v
+			}
+		}
+		return renderOAuth2ServerPage(e, http.StatusOK, oauth2ServerPageData{
+			AppName:      e.App.Settings().Meta.AppName,
+			ErrorTitle:   "Sign out?",
+			Error:        "You'll need to sign in again the next time you use this account.",
+			ConfirmLabel: "Sign out",
+			FormAction:   oauth2ServerCollectionAPIURL(e, collection) + "/oauth2-server/logout",
+			Fields:       fields,
+		})
+	}
+
 	clearOAuth2ServerSession(e, collection)
 
-	q := e.Request.URL.Query()
-	redirectURI := q.Get("post_logout_redirect_uri")
+	redirectURI := param("post_logout_redirect_uri")
 	if redirectURI != "" {
-		client, ok := collection.OAuth2Server.GetClient(q.Get("client_id"))
+		client, ok := findOAuth2ServerClient(e.App, collection, param("client_id"))
 		if !ok || !client.HasRedirectURI(redirectURI) {
 			return renderOAuth2ServerPage(e, http.StatusBadRequest, oauth2ServerPageData{
 				AppName:    e.App.Settings().Meta.AppName,
@@ -210,7 +257,7 @@ func oauth2ServerLogout(e *core.RequestEvent) error {
 		}
 
 		return e.Redirect(http.StatusFound, oauth2ServerRedirectURL(redirectURI, map[string]string{
-			"state": q.Get("state"),
+			"state": param("state"),
 		}))
 	}
 

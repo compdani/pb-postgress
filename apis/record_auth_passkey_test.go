@@ -15,10 +15,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 const (
@@ -329,6 +332,106 @@ func TestPasskeyLoginRejections(t *testing.T) {
 		}
 		if status, _ := s.jsonRequest(http.MethodPost, "/api/collections/users/auth-with-passkey", body, ""); status != 400 {
 			t.Fatalf("expected replay to fail, got %d", status)
+		}
+
+		// a new assertion (higher sign counter, so not a clone) over the used challenge
+		fresh := map[string]any{
+			"sessionId":  options["sessionId"],
+			"credential": authenticator.get(options["options"].(map[string]any)),
+		}
+		if status, _ := s.jsonRequest(http.MethodPost, "/api/collections/users/auth-with-passkey", fresh, ""); status != 400 {
+			t.Fatalf("expected a reused challenge to fail, got %d", status)
+		}
+
+		// and a new challenge still works
+		if status, data := s.passkeyLogin(authenticator); status != 200 {
+			t.Fatalf("expected a new challenge to work, got %d %v", status, data)
+		}
+	})
+
+	t.Run("concurrent assertions from different credentials", func(t *testing.T) {
+		other := s.registerPasskey(token)
+		_, options := s.jsonRequest(http.MethodPost, "/api/collections/users/request-passkey", nil, "")
+		statuses := make(chan int, 2)
+		start := make(chan struct{})
+		for _, key := range []*softAuthenticator{authenticator, other} {
+			body := map[string]any{
+				"sessionId":  options["sessionId"],
+				"credential": key.get(options["options"].(map[string]any)),
+			}
+			go func() {
+				<-start
+				status, _ := s.jsonRequest(http.MethodPost, "/api/collections/users/auth-with-passkey", body, "")
+				statuses <- status
+			}()
+		}
+		close(start)
+		first, second := <-statuses, <-statuses
+		if !((first == http.StatusOK && second == http.StatusBadRequest) ||
+			(first == http.StatusBadRequest && second == http.StatusOK)) {
+			t.Fatalf("expected one successful assertion and one rejection, got %d and %d", first, second)
+		}
+	})
+
+	t.Run("starting a login stores nothing", func(t *testing.T) {
+		before, err := s.app.CountRecords(core.CollectionNamePasskeySessions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 5 {
+			if status, _ := s.jsonRequest(http.MethodPost, "/api/collections/users/request-passkey", nil, ""); status != 200 {
+				t.Fatalf("expected 200, got %d", status)
+			}
+		}
+		after, err := s.app.CountRecords(core.CollectionNamePasskeySessions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if before != after {
+			t.Fatalf("expected no stored login sessions, got %d -> %d", before, after)
+		}
+	})
+
+	t.Run("token signed with another key", func(t *testing.T) {
+		_, options := s.jsonRequest(http.MethodPost, "/api/collections/users/request-passkey", nil, "")
+		claims, err := security.ParseUnverifiedJWT(options["sessionId"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacement, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("test signing key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, _ := s.jsonRequest(http.MethodPost, "/api/collections/users/auth-with-passkey", map[string]any{
+			"sessionId":  replacement,
+			"credential": authenticator.get(options["options"].(map[string]any)),
+		}, "")
+		if status != 400 {
+			t.Fatalf("expected a token signed with another key to fail, got %d", status)
+		}
+	})
+
+	t.Run("expired session", func(t *testing.T) {
+		_, options := s.jsonRequest(http.MethodPost, "/api/collections/users/request-passkey", nil, "")
+		collection, err := s.app.FindCollectionByNameOrId("users")
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := collection.AuthToken.Secret + "passkeyLogin"
+		claims, err := security.ParseJWT(options["sessionId"].(string), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		delete(claims, "exp")
+		expired, err := security.NewJWT(claims, key, -time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, _ := s.jsonRequest(http.MethodPost, "/api/collections/users/auth-with-passkey", map[string]any{
+			"sessionId":  expired,
+			"credential": authenticator.get(options["options"].(map[string]any)),
+		}, ""); status != http.StatusBadRequest {
+			t.Fatalf("expected expired challenge to fail, got %d", status)
 		}
 	})
 
