@@ -201,6 +201,33 @@ func TestHostedProviderStartDoesNotUseOAuth2Limit(t *testing.T) {
 	}
 }
 
+func TestHostedProviderStartUsesGenericAuthLimit(t *testing.T) {
+	t.Parallel()
+
+	s := newHostedProvidersTestServer(t)
+	s.app.Settings().RateLimits.Enabled = true
+	s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
+		{Label: "*:auth", MaxRequests: 1, Duration: 60},
+	}
+	users, _ := s.app.FindCollectionByNameOrId("users")
+	users.OAuth2Server.Popup = core.OAuth2ServerPopupConfig{Enabled: true, Origins: []string{popupTestOrigin}}
+	if err := s.app.Save(users); err != nil {
+		t.Fatal(err)
+	}
+
+	s.startProvider(popupTestParams(nil), hostedTestProvider)
+
+	form := url.Values{}
+	for k, v := range popupTestParams(nil) {
+		form[k] = v
+	}
+	form.Set("provider", hostedTestProvider)
+	res := s.do(http.MethodPost, "/api/collections/users/oauth2-server/authorize", form, nil)
+	if res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("Expected the *:auth rule to limit provider starts, got %d", res.StatusCode)
+	}
+}
+
 func redeemHostedProviderPopup(t *testing.T, s *oauth2TestServer) string {
 	t.Helper()
 

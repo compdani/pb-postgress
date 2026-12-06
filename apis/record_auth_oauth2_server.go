@@ -401,7 +401,7 @@ func oauth2ServerAuthorizeSubmit(e *core.RequestEvent) (resultErr error) {
 	// Session actions and provider starts use the authorize route's budget.
 	// Sign-in attempts share the budget of the corresponding direct endpoint.
 	if form.Action == "continue" || form.Action == "signout" || form.Provider != "" {
-		if err := checkCollectionRateLimit(e, collection, "oauth2ServerAuthorize"); err != nil {
+		if err := checkCollectionRateLimit(e, collection, "oauth2ServerAuthorize", "auth"); err != nil {
 			return err
 		}
 	} else if err := checkOAuth2HostedMethodRateLimit(e, collection, form); err != nil {
