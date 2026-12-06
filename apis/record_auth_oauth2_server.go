@@ -52,9 +52,8 @@ func bindRecordAuthOAuth2ServerApi(sub *router.RouterGroup[*core.RequestEvent]) 
 		collectionPathRateLimit("", "oauth2ServerAuthorize"),
 	)
 	sub.POST("/oauth2-server/authorize", oauth2ServerAuthorizeSubmit).Bind(
-		collectionPathRateLimit("", "oauth2ServerAuthorize", "auth"),
 		SkipSuccessActivityLog(), // the redirect url contains the authorization code
-	)
+	).Unbind(DefaultRateLimitMiddlewareId)
 	sub.POST("/oauth2-server/token", oauth2ServerToken).Bind(
 		collectionPathRateLimit("", "oauth2ServerToken"),
 		SkipSuccessActivityLog(),
@@ -399,15 +398,22 @@ func oauth2ServerAuthorizeSubmit(e *core.RequestEvent) (resultErr error) {
 		return oauth2ServerAuthorizeFailure(e, collection, form.oauth2ServerAuthorizeParams, authErr)
 	}
 
+	// Session actions and provider starts use the authorize route's budget.
+	// Sign-in attempts share the budget of the corresponding direct endpoint.
+	if form.Action == "continue" || form.Action == "signout" || form.Provider != "" {
+		if err := checkCollectionRateLimit(e, collection, "oauth2ServerAuthorize"); err != nil {
+			return err
+		}
+	} else if err := checkOAuth2HostedMethodRateLimit(e, collection, form); err != nil {
+		return err
+	}
+
 	loginFailed := func(message string) error {
 		logFailedSSO(e, collection, "authorize", "", message)
 		return renderOAuth2ServerLoginPage(e, http.StatusBadRequest, collection, client, form.oauth2ServerAuthorizeParams, form.Identity, message)
 	}
 
 	if form.Provider != "" {
-		if err := checkOAuth2HostedMethodRateLimit(e, collection, form); err != nil {
-			return err
-		}
 		return oauth2ServerProviderStart(e, collection, client, form.oauth2ServerAuthorizeParams, form.Provider)
 	}
 
@@ -444,10 +450,6 @@ func oauth2ServerAuthorizeSubmit(e *core.RequestEvent) (resultErr error) {
 	case "signout":
 		clearOAuth2ServerSession(e, collection)
 		return renderOAuth2ServerLoginPage(e, http.StatusOK, collection, client, form.oauth2ServerAuthorizeParams, "", "")
-	}
-
-	if err := checkOAuth2HostedMethodRateLimit(e, collection, form); err != nil {
-		return err
 	}
 
 	var record *core.Record
@@ -506,37 +508,26 @@ func oauth2ServerAuthorizeSubmit(e *core.RequestEvent) (resultErr error) {
 	return oauth2ServerCompleteSignIn(e, collection, client, form.oauth2ServerAuthorizeParams, record, authMethod, form.Identity)
 }
 
-// checkOAuth2HostedMethodRateLimit applies the rate limit rules of the auth method
-// used by the hosted form (eg. "users:authWithPassword"), so that the form can't be
-// used to get around them.
-//
-// Only rules that name the method are applied here (the generic ones are already
-// applied to the route) and they share the counter of the method's own endpoint.
+// checkOAuth2HostedMethodRateLimit applies the same rule and counter as the
+// direct sign-in endpoint for the auth method and collection identifier.
 func checkOAuth2HostedMethodRateLimit(e *core.RequestEvent, collection *core.Collection, form *oauth2ServerAuthorizeForm) error {
 	if skipRateLimit(e) {
 		return nil
 	}
 
-	var action, path string
-	switch {
-	case form.Provider != "":
-		// Popup SSO uses the OAuth2 method allowance when the SDK redeems the code.
-		return nil
-	case form.PasskeySession != "":
+	action, path := "authWithPassword", "auth-with-password"
+	if form.PasskeySession != "" {
 		action, path = "authWithPasskey", "auth-with-passkey"
-	default:
-		action, path = "authWithPassword", "auth-with-password"
 	}
 
 	// Match the direct endpoint's labels in order for this collection identifier.
-	methodTag := collection.Name + ":" + action
-	wildcardMethodTag := "*:" + action
 	endpointPath := "/api/collections/" + e.Request.PathValue("collection") + "/" + path
-	methodPath := http.MethodPost + " " + endpointPath
-	labels := []string{methodTag, collection.Name + ":auth", wildcardMethodTag, "*:auth", methodPath, endpointPath}
+	labels := []string{
+		collection.Name + ":" + action, collection.Name + ":auth", "*:" + action, "*:auth",
+		http.MethodPost + " " + endpointPath, endpointPath,
+	}
 	rule, ok := e.App.Settings().RateLimits.FindRateLimitRule(labels, defaultRateLimitAudience(e)...)
-	// Generic tags and path prefixes are handled by the hosted route's middleware.
-	if !ok || (rule.Label != methodTag && rule.Label != wildcardMethodTag && rule.Label != methodPath && rule.Label != endpointPath) {
+	if !ok {
 		return nil
 	}
 

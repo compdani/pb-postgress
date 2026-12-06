@@ -299,6 +299,57 @@ func TestHostedSubmitSharesEndpointRateLimit(t *testing.T) {
 	}
 }
 
+func TestHostedSubmitSharesEndpointGenericRules(t *testing.T) {
+	t.Parallel()
+
+	for _, label := range []string{"*:auth", "POST /api/collections/users/auth-with-password/", "/api/"} {
+		t.Run(label, func(t *testing.T) {
+			s := newHardenedOAuth2TestServer(t)
+			s.app.Settings().RateLimits.Enabled = true
+			s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
+				{Label: label, MaxRequests: 1, Duration: 60},
+			}
+
+			direct := s.hardenedRequest(http.MethodPost, "/api/collections/users/auth-with-password",
+				`{"identity":"test@example.com","password":"incorrect"}`, map[string]string{"Content-Type": "application/json"})
+			if direct.Code != http.StatusBadRequest {
+				t.Fatalf("Expected the first guess to be checked, got %d", direct.Code)
+			}
+
+			form := s.hardenedForm()
+			form.Set("password", "incorrect")
+			if res := s.hosted(http.MethodPost, oauth2TestPath+"/authorize", form.Encode(), nil, nil); res.Code != http.StatusTooManyRequests {
+				t.Fatalf("Expected the hosted form to share the endpoint counter, got %d", res.Code)
+			}
+		})
+	}
+}
+
+func TestHostedSubmitUsesOnlyTheEndpointRule(t *testing.T) {
+	t.Parallel()
+
+	s := newHardenedOAuth2TestServer(t)
+	s.app.Settings().RateLimits.Enabled = true
+	s.app.Settings().RateLimits.Rules = []core.RateLimitRule{
+		{Label: "users:authWithPassword", MaxRequests: 10, Duration: 60},
+		{Label: "/api/", MaxRequests: 1, Duration: 60},
+	}
+
+	// like the endpoint, the hosted form is limited only by the authWithPassword rule
+	form := s.hardenedForm()
+	form.Set("password", "incorrect")
+	for i := 0; i < 3; i++ {
+		if res := s.hosted(http.MethodPost, oauth2TestPath+"/authorize", form.Encode(), nil, nil); res.Code != http.StatusBadRequest {
+			t.Fatalf("Expected attempt %d to be checked, got %d", i+1, res.Code)
+		}
+	}
+	direct := s.hardenedRequest(http.MethodPost, "/api/collections/users/auth-with-password",
+		`{"identity":"test@example.com","password":"incorrect"}`, map[string]string{"Content-Type": "application/json"})
+	if direct.Code != http.StatusBadRequest {
+		t.Fatalf("Expected the shared counter to have allowances left, got %d", direct.Code)
+	}
+}
+
 func TestHostedSubmitAppliesEndpointPathRateLimit(t *testing.T) {
 	t.Parallel()
 
