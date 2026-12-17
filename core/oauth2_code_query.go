@@ -4,8 +4,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 // FindOAuth2CodeByCode returns the pending authorization code model matching the raw code.

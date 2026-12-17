@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/list"
+	"github.com/compdani/pb-postgress/tools/routine"
+	"github.com/compdani/pb-postgress/ui"
 	"github.com/fatih/color"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/ui"
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 )
@@ -155,7 +155,7 @@ func Serve(app core.App, config ServeConfig) error {
 
 	// base request context used for cancelling long running requests
 	// like the SSE connections
-	baseCtx, cancelBaseCtx := context.WithCancel(context.Background())
+	baseCtx, cancelBaseCtx := context.WithCancel(app.Context())
 	defer cancelBaseCtx()
 
 	server := &http.Server{

@@ -18,8 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/compdani/pb-postgress/tools/router"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/tools/router"
 )
 
 type unwrapTester struct {

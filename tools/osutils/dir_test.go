@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/osutils"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/compdani/pb-postgress/tools/list"
+	"github.com/compdani/pb-postgress/tools/osutils"
+	"github.com/compdani/pb-postgress/tools/security"
 )
 
 func TestMoveDirContent(t *testing.T) {

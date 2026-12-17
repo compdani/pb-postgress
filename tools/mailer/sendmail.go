@@ -9,8 +9,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/security"
 )
 
 var _ Mailer = (*Sendmail)(nil)

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 func TestRecordRequestOTP(t *testing.T) {

@@ -3,7 +3,7 @@ package picker
 import (
 	"fmt"
 
-	"github.com/pocketbase/pocketbase/tools/tokenizer"
+	"github.com/compdani/pb-postgress/tools/tokenizer"
 )
 
 var Modifiers = map[string]ModifierFactoryFunc{}

@@ -5,9 +5,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/ui"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/ui"
 )
 
 // note: don't run in parallel to avoid conflicts with the ui.DistDirFS nil test

@@ -3,8 +3,8 @@ package apis
 import (
 	"net/http"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/router"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/router"
 )
 
 // bindMigrationsApi registers the endpoints a superuser uses to review and

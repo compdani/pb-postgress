@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/types"
 	"github.com/spf13/cast"
 )
 
@@ -34,7 +34,7 @@ type backupFileInfo struct {
 }
 
 func backupsList(e *core.RequestEvent) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(e.App.Context(), 30*time.Second)
 	defer cancel()
 
 	fsys, err := e.App.NewBackupsFilesystem()
@@ -84,7 +84,7 @@ func backupDownload(e *core.RequestEvent) error {
 	}
 	defer fsys.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(e.App.Context(), 10*time.Minute)
 	defer cancel()
 
 	fsys.SetContext(ctx)
@@ -100,7 +100,7 @@ func backupDownload(e *core.RequestEvent) error {
 }
 
 func backupDelete(e *core.RequestEvent) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(e.App.Context(), 30*time.Second)
 	defer cancel()
 
 	fsys, err := e.App.NewBackupsFilesystem()
@@ -140,7 +140,7 @@ func backupRestore(e *core.RequestEvent) error {
 
 	key := e.Request.PathValue("key")
 
-	existsCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	existsCtx, cancel := context.WithTimeout(e.App.Context(), 30*time.Second)
 	defer cancel()
 
 	fsys, err := e.App.NewBackupsFilesystem()
@@ -193,7 +193,7 @@ func backupRestore(e *core.RequestEvent) error {
 		opts.Settings = body.Settings
 	}
 
-	if err := e.App.RestoreBackupWithOptions(ctx, key, opts); err != nil {
+	if err := e.App.WithContext(ctx).RestoreBackupWithOptions(key, opts); err != nil {
 		return e.BadRequestError("Failed to restore the backup: "+err.Error(), nil)
 	}
 

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/list"
 )
 
 func TestExpandRecords(t *testing.T) {
@@ -35,8 +35,8 @@ func TestExpandRecords(t *testing.T) {
 			"",
 			[]string{},
 			[]string{"self_rel_one", "self_rel_many.self_rel_one"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			0,
@@ -46,8 +46,8 @@ func TestExpandRecords(t *testing.T) {
 			"demo4",
 			[]string{"i9naidtvr6qsgb4", "qzaqccwrmva4o1n"},
 			[]string{},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			0,
@@ -57,7 +57,7 @@ func TestExpandRecords(t *testing.T) {
 			"demo4",
 			[]string{"i9naidtvr6qsgb4", "qzaqccwrmva4o1n"},
 			[]string{"self_rel_one", "self_rel_many.self_rel_one"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
 				return nil, errors.New("test error")
 			},
 			0,
@@ -68,8 +68,8 @@ func TestExpandRecords(t *testing.T) {
 			"demo4",
 			[]string{"i9naidtvr6qsgb4", "qzaqccwrmva4o1n"},
 			[]string{"missing"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			1,
@@ -79,8 +79,8 @@ func TestExpandRecords(t *testing.T) {
 			"demo4",
 			[]string{"i9naidtvr6qsgb4", "qzaqccwrmva4o1n"},
 			[]string{"title"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			1,
@@ -90,8 +90,8 @@ func TestExpandRecords(t *testing.T) {
 			"demo4",
 			[]string{"i9naidtvr6qsgb4", "qzaqccwrmva4o1n"},
 			[]string{"rel_one_no_cascade.title"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			1,
@@ -119,8 +119,8 @@ func TestExpandRecords(t *testing.T) {
 				"self_rel_many", "self_rel_many.",
 				"  self_rel_many  ", "",
 			},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			9,
 			0,
@@ -134,8 +134,8 @@ func TestExpandRecords(t *testing.T) {
 				"oap640cot4yru2s", // no rels
 			},
 			[]string{"rel"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			2,
 			0,
@@ -158,8 +158,8 @@ func TestExpandRecords(t *testing.T) {
 			"demo4",
 			[]string{"qzaqccwrmva4o1n"},
 			[]string{"self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			6,
 			0,
@@ -169,8 +169,8 @@ func TestExpandRecords(t *testing.T) {
 			"demo3",
 			[]string{"lcl9d87w22ml6jy"},
 			[]string{"demo4(rel_one_no_cascade_required)"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			1,
 			0,
@@ -180,8 +180,8 @@ func TestExpandRecords(t *testing.T) {
 			"demo3",
 			[]string{"lcl9d87w22ml6jy"},
 			[]string{"demo4_via_rel_one_no_cascade_required"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			1,
 			0,
@@ -193,8 +193,8 @@ func TestExpandRecords(t *testing.T) {
 			[]string{
 				"demo4_via_rel_one_no_cascade_required.self_rel_many.self_rel_many.self_rel_one",
 			},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			5,
 			0,
@@ -206,8 +206,8 @@ func TestExpandRecords(t *testing.T) {
 			[]string{
 				"demo4_via_rel_many_no_cascade_required.self_rel_many.rel_many_no_cascade_required.demo4_via_rel_many_no_cascade_required",
 			},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			7,
 			0,
@@ -222,8 +222,8 @@ func TestExpandRecords(t *testing.T) {
 				"self_rel_many.self_rel_one.rel_many_cascade",
 				"self_rel_many.self_rel_one.rel_many_no_cascade_required",
 			},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			5,
 			0,
@@ -273,8 +273,8 @@ func TestExpandRecord(t *testing.T) {
 			"demo4",
 			"i9naidtvr6qsgb4",
 			[]string{},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			0,
@@ -284,7 +284,7 @@ func TestExpandRecord(t *testing.T) {
 			"demo4",
 			"i9naidtvr6qsgb4",
 			[]string{"self_rel_one", "self_rel_many.self_rel_one"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
 				return nil, errors.New("test error")
 			},
 			0,
@@ -295,8 +295,8 @@ func TestExpandRecord(t *testing.T) {
 			"demo4",
 			"i9naidtvr6qsgb4",
 			[]string{"missing"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			1,
@@ -306,8 +306,8 @@ func TestExpandRecord(t *testing.T) {
 			"demo4",
 			"i9naidtvr6qsgb4",
 			[]string{"title"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			1,
@@ -317,8 +317,8 @@ func TestExpandRecord(t *testing.T) {
 			"demo4",
 			"qzaqccwrmva4o1n",
 			[]string{"rel_one_no_cascade.title"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			1,
@@ -333,8 +333,8 @@ func TestExpandRecord(t *testing.T) {
 				"self_rel_many", "self_rel_many.",
 				"  self_rel_many  ", "",
 			},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			8,
 			0,
@@ -344,8 +344,8 @@ func TestExpandRecord(t *testing.T) {
 			"users",
 			"oap640cot4yru2s",
 			[]string{"rel"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			0,
 			0,
@@ -355,8 +355,8 @@ func TestExpandRecord(t *testing.T) {
 			"demo4",
 			"qzaqccwrmva4o1n",
 			[]string{"self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many.self_rel_many"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			6,
 			0,
@@ -366,8 +366,8 @@ func TestExpandRecord(t *testing.T) {
 			"demo3",
 			"lcl9d87w22ml6jy",
 			[]string{"demo4(rel_one_no_cascade_required)"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			1,
 			0,
@@ -377,8 +377,8 @@ func TestExpandRecord(t *testing.T) {
 			"demo3",
 			"lcl9d87w22ml6jy",
 			[]string{"demo4_via_rel_one_no_cascade_required"},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			1,
 			0,
@@ -390,8 +390,8 @@ func TestExpandRecord(t *testing.T) {
 			[]string{
 				"demo4(rel_one_no_cascade_required).self_rel_many.self_rel_many.self_rel_one",
 			},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			5,
 			0,
@@ -403,8 +403,8 @@ func TestExpandRecord(t *testing.T) {
 			[]string{
 				"demo4_via_rel_many_no_cascade_required.self_rel_many.rel_many_no_cascade_required.demo4_via_rel_many_no_cascade_required",
 			},
-			func(c *core.Collection, ids []string) ([]*core.Record, error) {
-				return app.FindRecordsByIds(c.Id, ids, nil)
+			func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+				return app.FindRecordsByIds(relField.CollectionId, ids)
 			},
 			7,
 			0,
@@ -446,8 +446,8 @@ func TestBackRelationExpandSingeVsArrayResult(t *testing.T) {
 
 	// non-unique indirect expand
 	{
-		errs := app.ExpandRecord(record, []string{"demo4_via_rel_one_cascade"}, func(c *core.Collection, ids []string) ([]*core.Record, error) {
-			return app.FindRecordsByIds(c.Id, ids, nil)
+		errs := app.ExpandRecord(record, []string{"demo4_via_rel_one_cascade"}, func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+			return app.FindRecordsByIds(relField.CollectionId, ids)
 		})
 		if len(errs) > 0 {
 			t.Fatal(errs)
@@ -475,8 +475,8 @@ func TestBackRelationExpandSingeVsArrayResult(t *testing.T) {
 		}
 		// ---
 
-		errs := app.ExpandRecord(record, []string{"demo4_via_rel_one_cascade"}, func(c *core.Collection, ids []string) ([]*core.Record, error) {
-			return app.FindRecordsByIds(c.Id, ids, nil)
+		errs := app.ExpandRecord(record, []string{"demo4_via_rel_one_cascade"}, func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+			return app.FindRecordsByIds(relField.CollectionId, ids)
 		})
 		if len(errs) > 0 {
 			t.Fatal(errs)

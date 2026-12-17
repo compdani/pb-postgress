@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/compdani/pb-postgress/tools/inflector"
+	"github.com/compdani/pb-postgress/tools/security"
 	"github.com/spf13/cast"
 )
 

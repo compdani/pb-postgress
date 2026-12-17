@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/logger"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/logger"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 func TestLogsInstanceIsolation(t *testing.T) {

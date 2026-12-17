@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/forms"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/forms"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/filesystem"
 )
 
 func TestRecordUpsertLoad(t *testing.T) {

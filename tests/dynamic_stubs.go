@@ -1,12 +1,12 @@
 package tests
 
 import (
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 	"strconv"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 func StubOTPRecords(app core.App) error {

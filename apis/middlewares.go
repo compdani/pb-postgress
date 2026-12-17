@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/list"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/routine"
 	"github.com/spf13/cast"
 )
 

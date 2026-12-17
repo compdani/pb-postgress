@@ -1,8 +1,8 @@
 package apis
 
 import (
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/security"
 	"github.com/spf13/cast"
 )
 

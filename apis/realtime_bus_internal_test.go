@@ -3,8 +3,8 @@ package apis
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/subscriptions"
 )
 
 func newSweepTestRecord(id, tokenKey string) *core.Record {

@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/compdani/pb-postgress/tools/filesystem"
+	"github.com/compdani/pb-postgress/tools/inflector"
+	"github.com/compdani/pb-postgress/tools/security"
 )
 
 const StoreKeyActiveBackup = "@activeBackup"
@@ -31,7 +31,7 @@ var ErrBackupScoped = errors.New("backups need an instance with the \"all\" coll
 //
 // Backups are created on demand only. Scheduled protection belongs to the
 // PostgreSQL server (base backups, PITR, managed snapshots).
-func (app *BaseApp) CreateBackup(ctx context.Context, name string) error {
+func (app *BaseApp) CreateBackup(name string) error {
 	release, err := app.acquireBackupOp(name)
 	if err != nil {
 		return err
@@ -44,7 +44,6 @@ func (app *BaseApp) CreateBackup(ctx context.Context, name string) error {
 
 	event := new(BackupEvent)
 	event.App = app
-	event.Context = ctx
 	event.Name = name
 
 	return app.OnBackupCreate().Trigger(event, func(e *BackupEvent) error {
@@ -65,7 +64,7 @@ func (app *BaseApp) CreateBackup(ctx context.Context, name string) error {
 		tempPath := filepath.Join(tempDir, "pb_backup_"+security.PseudorandomString(8))
 		defer os.Remove(tempPath)
 
-		if err := ba.writePortableBackup(e.Context, tempPath); err != nil {
+		if err := ba.writePortableBackup(e.App.Context(), tempPath); err != nil {
 			return err
 		}
 
@@ -75,7 +74,7 @@ func (app *BaseApp) CreateBackup(ctx context.Context, name string) error {
 		}
 		defer fsys.Close()
 
-		fsys.SetContext(e.Context)
+		fsys.SetContext(e.App.Context())
 
 		file, err := filesystem.NewFileFromPath(tempPath)
 		if err != nil {
@@ -118,13 +117,13 @@ func (app *BaseApp) acquireBackupOp(name string) (release func(), err error) {
 // instance scopes are kept. Superusers and their sessions come from the
 // backup. Other instances sharing the database must be restarted to reload
 // their cached collections and settings.
-func (app *BaseApp) RestoreBackup(ctx context.Context, name string) error {
-	return app.RestoreBackupWithOptions(ctx, name, DefaultRestoreOptions())
+func (app *BaseApp) RestoreBackup(name string) error {
+	return app.RestoreBackupWithOptions(name, DefaultRestoreOptions())
 }
 
 // RestoreBackupWithOptions is the same as [BaseApp.RestoreBackup] but
 // allows choosing whether collections missing from the backup are dropped.
-func (app *BaseApp) RestoreBackupWithOptions(ctx context.Context, name string, opts RestoreOptions) error {
+func (app *BaseApp) RestoreBackupWithOptions(name string, opts RestoreOptions) error {
 	release, err := app.acquireBackupOp(name)
 	if err != nil {
 		return err
@@ -137,7 +136,6 @@ func (app *BaseApp) RestoreBackupWithOptions(ctx context.Context, name string, o
 
 	event := new(BackupEvent)
 	event.App = app
-	event.Context = ctx
 	event.Name = name
 
 	return app.OnBackupRestore().Trigger(event, func(e *BackupEvent) error {
@@ -146,7 +144,7 @@ func (app *BaseApp) RestoreBackupWithOptions(ctx context.Context, name string, o
 			return errors.New("backups require a *BaseApp")
 		}
 
-		archivePath, cleanup, err := ba.localBackupCopy(e.Context, e.Name)
+		archivePath, cleanup, err := ba.localBackupCopy(e.App.Context(), e.Name)
 		if err != nil {
 			return err
 		}
@@ -163,7 +161,7 @@ func (app *BaseApp) RestoreBackupWithOptions(ctx context.Context, name string, o
 		}
 		defer src.Close()
 
-		return ba.restoreFromSource(e.Context, src, e.Name, opts)
+		return ba.restoreFromSource(e.App.Context(), src, e.Name, opts)
 	})
 }
 

@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/ganigeorgiev/fexpr"
-	"github.com/pocketbase/dbx"
 )
 
 var TokenFunctions = map[string]func(

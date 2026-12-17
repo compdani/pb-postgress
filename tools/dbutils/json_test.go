@@ -1,7 +1,7 @@
 package dbutils_test
 
 import (
-	"github.com/pocketbase/pocketbase/tools/dbutils"
+	"github.com/compdani/pb-postgress/tools/dbutils"
 	"strings"
 	"testing"
 )

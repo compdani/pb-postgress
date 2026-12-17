@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/filesystem/blob"
+	"github.com/compdani/pb-postgress/tools/filesystem/blob"
 )
 
 // NewRemote uses the shared file host API. Credentials are sent only to that host.

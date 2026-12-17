@@ -8,14 +8,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/mails"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/mails"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/routine"
+	"github.com/compdani/pb-postgress/tools/search"
+	"github.com/compdani/pb-postgress/tools/security"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 const (
@@ -379,10 +379,20 @@ func expandFetch(app core.App, originalRequestInfo *core.RequestInfo) core.Expan
 	requestInfoPtr := &requestInfoClone
 	requestInfoPtr.Context = core.RequestInfoContextExpand
 
-	return func(relCollection *core.Collection, relIds []string) ([]*core.Record, error) {
-		records, findErr := app.FindRecordsByIds(relCollection.Id, relIds, func(q *dbx.SelectQuery) error {
-			if requestInfoPtr.Auth != nil && requestInfoPtr.Auth.IsSuperuser() {
+	return func(relField *core.RelationField, relIds []string) ([]*core.Record, error) {
+		relCollection, err := app.FindCachedCollectionByNameOrId(relField.CollectionId)
+		if err != nil {
+			return nil, err
+		}
+
+		records, findErr := app.FindRecordsByIds(relCollection, relIds, func(q *dbx.SelectQuery) error {
+			if requestInfoPtr.HasSuperuserAuth() {
 				return nil // superusers can access everything
+			}
+
+			// don't expose relations through hidden fields (direct or back-relation)
+			if relField.Hidden {
+				return fmt.Errorf("only superusers can expand hidden field %q", relField.Name)
 			}
 
 			if relCollection.ViewRule == nil {

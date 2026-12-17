@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/compdani/pb-postgress/forms"
+	"github.com/compdani/pb-postgress/tests"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/forms"
-	"github.com/pocketbase/pocketbase/tests"
 )
 
 func TestEmailSendValidateAndSubmit(t *testing.T) {

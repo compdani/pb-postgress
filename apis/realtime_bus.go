@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/routine"
+	"github.com/compdani/pb-postgress/tools/search"
+	"github.com/compdani/pb-postgress/tools/subscriptions"
 )
 
 // The realtime bus (see core/realtime_bus.go) hands the record events of the

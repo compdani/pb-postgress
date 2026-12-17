@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/compdani/pb-postgress/core"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
 )
 
 func collectionsImport(e *core.RequestEvent) error {

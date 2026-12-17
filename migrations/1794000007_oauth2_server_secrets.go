@@ -2,8 +2,8 @@ package migrations
 
 import (
 	"encoding/json"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core"
 )
 
 // Existing plaintext client credentials become one-way hashes. Back up credentials

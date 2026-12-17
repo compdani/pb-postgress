@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/compdani/pb-postgress/tools/security"
 )
 
 // SyncCollectionsFromPostgres merges mirrored collection metadata from PostgreSQL into local SQLite.

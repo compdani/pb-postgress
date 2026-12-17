@@ -1,12 +1,11 @@
 package core_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
 )
 
 // useReviewMigrations replaces the global app migrations for a (non parallel) test.
@@ -156,7 +155,7 @@ func TestRestoreMapsSourceMigrationHistory(t *testing.T) {
 	if _, err := app.ApplyPendingMigrations(nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.CreateBackup(context.Background(), "history.zip"); err != nil {
+	if err := app.CreateBackup("history.zip"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -167,7 +166,7 @@ func TestRestoreMapsSourceMigrationHistory(t *testing.T) {
 	if pending, _ := app.PendingAppMigrations(); len(pending) != 2 {
 		t.Fatalf("expected 2 pending before the restore, got %v", pending)
 	}
-	if err := app.RestoreBackup(context.Background(), "history.zip"); err != nil {
+	if err := app.RestoreBackup("history.zip"); err != nil {
 		t.Fatal(err)
 	}
 	if pending, _ := app.PendingAppMigrations(); len(pending) != 0 {

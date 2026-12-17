@@ -2,7 +2,7 @@ package apis
 
 import (
 	"encoding/json"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/compdani/pb-postgress/core"
 	"net/http/httptest"
 	"strings"
 	"testing"

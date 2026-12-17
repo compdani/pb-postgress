@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/mails"
+	"github.com/compdani/pb-postgress/tools/routine"
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/mails"
-	"github.com/pocketbase/pocketbase/tools/routine"
 )
 
 func recordRequestVerification(e *core.RequestEvent) error {

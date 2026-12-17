@@ -1,19 +1,18 @@
 package core
 
 import (
-	"context"
 	"fmt"
-	"github.com/pocketbase/dbx"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core/validators"
+	"github.com/compdani/pb-postgress/tools/dbutils"
+	"github.com/compdani/pb-postgress/tools/list"
+	"github.com/compdani/pb-postgress/tools/search"
+	"github.com/compdani/pb-postgress/tools/types"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 var collectionNameRegex = regexp.MustCompile(`^\w+$`)
@@ -38,12 +37,7 @@ func onCollectionValidate(e *CollectionEvent) error {
 		}
 	}
 
-	validator := newCollectionValidator(
-		e.Context,
-		e.App,
-		e.Collection,
-		original,
-	)
+	validator := newCollectionValidator(e.App, e.Collection, original)
 
 	if err := validator.run(); err != nil {
 		return err
@@ -52,9 +46,8 @@ func onCollectionValidate(e *CollectionEvent) error {
 	return e.Next()
 }
 
-func newCollectionValidator(ctx context.Context, app App, new, original *Collection) *collectionValidator {
+func newCollectionValidator(app App, new, original *Collection) *collectionValidator {
 	validator := &collectionValidator{
-		ctx:      ctx,
 		app:      app,
 		new:      new,
 		original: original,
@@ -72,7 +65,6 @@ type collectionValidator struct {
 	original *Collection
 	new      *Collection
 	app      App
-	ctx      context.Context
 }
 
 type optionsValidator interface {
@@ -90,7 +82,7 @@ func (validator *collectionValidator) run() error {
 	}
 
 	// validate base fields
-	baseErr := validation.ValidateStruct(validator.new,
+	baseErr := validation.ValidateStructWithContext(validator.app.Context(), validator.new,
 		validation.Field(
 			&validator.new.Id,
 			validation.Required,
@@ -307,7 +299,7 @@ func (validator *collectionValidator) checkFieldValidators(value any) error {
 	errs := validation.Errors{}
 
 	for i, field := range fields {
-		if err := field.ValidateSettings(validator.ctx, validator.app, validator.new); err != nil {
+		if err := field.ValidateSettings(validator.app, validator.new); err != nil {
 			errs[strconv.Itoa(i)] = err
 		}
 	}

@@ -3,7 +3,7 @@ package subscriptions_test
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
+	"github.com/compdani/pb-postgress/tools/subscriptions"
 )
 
 func TestNewBroker(t *testing.T) {

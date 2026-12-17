@@ -1,13 +1,12 @@
 package core
 
 import (
-	"context"
 	"slices"
 	"strings"
 
+	"github.com/compdani/pb-postgress/core/validators"
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/core/validators"
 	"github.com/spf13/cast"
 )
 
@@ -119,7 +118,7 @@ func (f *EmailField) PrepareValue(record *Record, raw any) (any, error) {
 }
 
 // ValidateValue implements [Field.ValidateValue] interface method.
-func (f *EmailField) ValidateValue(ctx context.Context, app App, record *Record) error {
+func (f *EmailField) ValidateValue(app App, record *Record) error {
 	val, ok := record.GetRaw(f.Name).(string)
 	if !ok {
 		return validators.ErrUnsupportedValueType
@@ -155,8 +154,8 @@ func (f *EmailField) ValidateValue(ctx context.Context, app App, record *Record)
 }
 
 // ValidateSettings implements [Field.ValidateSettings] interface method.
-func (f *EmailField) ValidateSettings(ctx context.Context, app App, collection *Collection) error {
-	return validation.ValidateStruct(f,
+func (f *EmailField) ValidateSettings(app App, collection *Collection) error {
+	return validation.ValidateStructWithContext(app.Context(), f,
 		validation.Field(&f.Id, validation.By(DefaultFieldIdValidationRule)),
 		validation.Field(&f.Name, validation.By(DefaultFieldNameValidationRule)),
 		validation.Field(&f.Help, validation.By(DefaultFieldHelpValidationRule)),

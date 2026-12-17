@@ -2,7 +2,6 @@ package core
 
 import (
 	"cmp"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -182,7 +181,6 @@ func (app *BaseApp) ImportCollections(toImport []map[string]any, deleteMissing b
 			}
 
 			validator := newCollectionValidator(
-				context.Background(),
 				txApp,
 				imported,
 				original,

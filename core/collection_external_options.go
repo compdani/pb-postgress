@@ -3,8 +3,8 @@ package core
 import (
 	"strings"
 
+	"github.com/compdani/pb-postgress/tools/list"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/tools/list"
 )
 
 // collectionExternalOptions defines shared PostgreSQL routing options.

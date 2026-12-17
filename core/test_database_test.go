@@ -1,7 +1,7 @@
 package core
 
 import (
-	"github.com/pocketbase/pocketbase/tests/testdb"
+	"github.com/compdani/pb-postgress/tests/testdb"
 	"testing"
 )
 

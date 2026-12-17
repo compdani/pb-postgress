@@ -12,14 +12,14 @@ import (
 	"sync"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/filesystem"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/security"
+	"github.com/compdani/pb-postgress/tools/types"
+	"github.com/compdani/pb-postgress/ui"
 	"github.com/fatih/color"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
-	"github.com/pocketbase/pocketbase/ui"
 )
 
 var installerMutex sync.Mutex
@@ -568,7 +568,7 @@ func installerJoin(app core.App, w http.ResponseWriter, r *http.Request, fail fu
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 		defer cancel()
-		err = ba.RestoreBackupWithOptions(ctx, body.Backup, core.RestoreOptions{
+		err = ba.WithContext(ctx).RestoreBackupWithOptions(body.Backup, core.RestoreOptions{
 			DropCollections:   true,
 			RequireResolution: true,
 			ScopeToImported:   true,

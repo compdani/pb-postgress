@@ -16,16 +16,16 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/compdani/pb-postgress/tools/filesystem/blob"
+	"github.com/compdani/pb-postgress/tools/filesystem/internal/fileblob"
+	"github.com/compdani/pb-postgress/tools/filesystem/internal/s3blob"
+	"github.com/compdani/pb-postgress/tools/filesystem/internal/s3blob/s3"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/list"
+	"github.com/compdani/pb-postgress/tools/routine"
 	"github.com/disintegration/imaging"
 	"github.com/fatih/color"
 	"github.com/gabriel-vasile/mimetype"
-	"github.com/pocketbase/pocketbase/tools/filesystem/blob"
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/fileblob"
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/s3blob"
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/s3blob/s3"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/routine"
 	"github.com/spf13/cast"
 
 	// manually register the webp decoder because disintegration/imaging does not support webp

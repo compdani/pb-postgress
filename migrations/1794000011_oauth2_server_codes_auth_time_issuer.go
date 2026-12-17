@@ -1,7 +1,7 @@
 package migrations
 
 import (
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/compdani/pb-postgress/core"
 )
 
 // adds the sign-in time and the issuer of the authorization codes

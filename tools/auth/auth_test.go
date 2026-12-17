@@ -3,7 +3,7 @@ package auth_test
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/auth"
+	"github.com/compdani/pb-postgress/tools/auth"
 )
 
 func TestProvidersCount(t *testing.T) {

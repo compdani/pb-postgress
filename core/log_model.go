@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 var (

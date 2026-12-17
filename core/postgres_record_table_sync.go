@@ -3,7 +3,7 @@ package core
 import (
 	"fmt"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 )
 
 // SyncPostgresRecordTableSchema creates or updates a PostgreSQL record table for managed collections.

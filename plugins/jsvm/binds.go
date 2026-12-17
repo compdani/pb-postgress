@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -18,23 +19,23 @@ import (
 	"strings"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/apis"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/forms"
+	"github.com/compdani/pb-postgress/mails"
+	"github.com/compdani/pb-postgress/tools/filesystem"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/inflector"
+	"github.com/compdani/pb-postgress/tools/mailer"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/security"
+	"github.com/compdani/pb-postgress/tools/store"
+	"github.com/compdani/pb-postgress/tools/subscriptions"
+	"github.com/compdani/pb-postgress/tools/types"
 	"github.com/dop251/goja"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/pocketbase/dbx"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/forms"
-	"github.com/pocketbase/pocketbase/mails"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/mailer"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/store"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
-	"github.com/pocketbase/pocketbase/tools/types"
 	"github.com/spf13/cast"
 	"github.com/spf13/cobra"
 )
@@ -431,6 +432,31 @@ func BindCore(vm *goja.Runtime) {
 		if key != nil {
 			instance = context.WithValue(instance, key, call.Argument(2).Export())
 		}
+
+		instanceValue := vm.ToValue(instance).(*goja.Object)
+		instanceValue.SetPrototype(call.This.Prototype())
+
+		return instanceValue
+	})
+
+	vm.Set("TimeoutContext", func(call goja.ConstructorCall) *goja.Object {
+		instance := &struct {
+			context.Context
+			Cancel func()
+		}{}
+
+		rawTimeout := call.Argument(0).Export()
+		timeoutSec, err := cast.ToFloat64E(rawTimeout)
+		if rawTimeout == nil || err != nil || math.IsNaN(timeoutSec) {
+			panic(vm.NewTypeError("TimeoutContext first argument must be a valid duration number in seconds"))
+		}
+
+		baseCtx, ok := call.Argument(1).Export().(context.Context)
+		if !ok {
+			baseCtx = context.Background()
+		}
+
+		instance.Context, instance.Cancel = context.WithTimeout(baseCtx, time.Duration(timeoutSec*float64(time.Second)))
 
 		instanceValue := vm.ToValue(instance).(*goja.Object)
 		instanceValue.SetPrototype(call.This.Prototype())

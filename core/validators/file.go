@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/compdani/pb-postgress/tools/filesystem"
 	"github.com/gabriel-vasile/mimetype"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
 )
 
 // UploadedFileSize checks whether the validated [*filesystem.File]

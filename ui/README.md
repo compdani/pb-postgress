@@ -17,7 +17,7 @@ Ship a `main.js` with your Go app and append its filesystem to
 router. Apps can ship their settings pages with their binaries.
 
 ```go
-// Imports: embed, io/fs, github.com/pocketbase/pocketbase/core
+// Imports: embed, io/fs, github.com/compdani/pb-postgress/core
 
 //go:embed adminui
 var adminUI embed.FS

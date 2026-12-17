@@ -1,17 +1,16 @@
 package core
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/tokenizer"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/inflector"
+	"github.com/compdani/pb-postgress/tools/security"
+	"github.com/compdani/pb-postgress/tools/tokenizer"
 )
 
 // DeleteView drops the specified view name.
@@ -33,7 +32,7 @@ func (app *BaseApp) DeleteView(dangerousViewName string) error {
 func (app *BaseApp) SaveView(dangerousViewName string, dangerousSelectQuery string) (err error) {
 	// PostgreSQL errors abort the transaction, including when callers discard a
 	// failed introspection. Isolate the DDL so its failure is recoverable.
-	if _, nested := app.DB().(*dbx.Tx); nested {
+	if _, nested := unwrapBuilder(app.DB()).(*dbx.Tx); nested {
 		name := "pb_view_" + security.RandomString(10)
 		if _, err = app.DB().NewQuery("SAVEPOINT " + name).Execute(); err != nil {
 			return err
@@ -168,9 +167,8 @@ func (app *BaseApp) DryRunView(dangerousSelectQuery string, sampleSize int) (*Dr
 	tempCollection.Fields = fields
 
 	// validate generated view fields
-	ctx := context.Background()
 	for i, f := range fields {
-		err = f.ValidateSettings(ctx, app, tempCollection)
+		err = f.ValidateSettings(app, tempCollection)
 		if err != nil {
 			return nil, fmt.Errorf("invalid field %q (%d): %w", f.GetName(), i, err)
 		}

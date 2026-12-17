@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/tokenizer"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/tokenizer"
 )
 
 const (
@@ -128,8 +128,8 @@ func executeQuery(app core.App, query string, maxRows int) (*runSQLResult, error
 		}
 	}
 
-	// note: don't extend the request context to minimize the risk of
-	// causing integrity issues with custom non-transaction mutations
+	// note: don't extend the request or app context to minimize the risk
+	// of causing integrity issues with custom non-transaction mutations
 	ctx, cancelFunc := context.WithTimeout(context.Background(), runSQLMaxTimeout)
 	defer cancelFunc()
 

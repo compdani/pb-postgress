@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 )
 
 // Shared cache versions let instances that use the same database notice

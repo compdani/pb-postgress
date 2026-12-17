@@ -2,10 +2,10 @@ package core_test
 
 import (
 	"errors"
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/compdani/pb-postgress/core"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/tests"
 )
 
 func TestInstanceSettings(t *testing.T) {

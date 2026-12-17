@@ -14,9 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/hook"
 	"github.com/jackc/pgx/v5"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/hook"
 )
 
 const systemHookIdCacheSync = "__pbCacheSyncSystemHook__"

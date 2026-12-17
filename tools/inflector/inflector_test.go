@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/inflector"
+	"github.com/compdani/pb-postgress/tools/inflector"
 )
 
 func TestUcFirst(t *testing.T) {

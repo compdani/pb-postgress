@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/search"
+	"github.com/compdani/pb-postgress/tools/search"
 )
 
 func TestSortFieldBuildExpr(t *testing.T) {

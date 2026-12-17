@@ -1,13 +1,12 @@
 package core
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 const CollectionNameOTPs = "_otps"
@@ -49,7 +48,7 @@ func NewOTP(app App) *OTP {
 
 // PreValidate implements the [PreValidator] interface and checks
 // whether the proxy is properly loaded.
-func (m *OTP) PreValidate(ctx context.Context, app App) error {
+func (m *OTP) PreValidate(app App) error {
 	if m.Record == nil || m.Record.Collection().Name != CollectionNameOTPs {
 		return errors.New("missing or invalid otp ProxyRecord")
 	}

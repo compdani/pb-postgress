@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/security"
 	"github.com/ganigeorgiev/fexpr"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 func TestTokenFunctionsGeoDistance(t *testing.T) {

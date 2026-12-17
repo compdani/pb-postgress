@@ -2,9 +2,9 @@
 package testdb
 
 import (
+	"github.com/compdani/pb-postgress/tools/security"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pocketbase/pocketbase/tools/security"
 	"net/url"
 	"os"
 	"strings"

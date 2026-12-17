@@ -7,6 +7,7 @@
 - [Passkeys](passkeys.md): usernameless WebAuthn sign-in
 - [File storage](file-storage.md): local, S3 or file server
 - [Testing](testing.md)
+- [Upstream backports](backports/README.md): ported PocketBase releases and compatibility differences
 
 Related files in the repository root: [DATABASE_MIGRATION.md](../DATABASE_MIGRATION.md), [API_DOCS.md](../API_DOCS.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [CHANGELOG.md](../CHANGELOG.md).
 

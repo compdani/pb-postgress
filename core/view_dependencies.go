@@ -1,6 +1,6 @@
 package core
 
-import "github.com/pocketbase/dbx"
+import "ganigeorgiev.com/pocketbase/dbx"
 
 // detachDependentViews preserves PostgreSQL view definitions before replacing
 // a view or altering its source columns. The caller must restore inside the

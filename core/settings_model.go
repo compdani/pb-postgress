@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,13 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/compdani/pb-postgress/core/validators"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/mailer"
+	"github.com/compdani/pb-postgress/tools/security"
+	"github.com/compdani/pb-postgress/tools/types"
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/mailer"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 const (
@@ -321,11 +320,11 @@ func (s *Settings) DBExport(app App) (map[string]any, error) {
 
 // PostValidate implements the [PostValidator] interface and defines
 // the Settings model validations.
-func (s *Settings) PostValidate(ctx context.Context, app App) error {
+func (s *Settings) PostValidate(app App) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	return validation.ValidateStructWithContext(ctx, s,
+	return validation.ValidateStructWithContext(app.Context(), s,
 		validation.Field(&s.SuperuserIPs, validation.Each(validation.Required, validation.By(validators.IPOrSubnet))),
 		validation.Field(&s.Meta),
 		validation.Field(&s.Logs),

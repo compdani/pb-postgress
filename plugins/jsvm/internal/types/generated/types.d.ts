@@ -365,6 +365,44 @@ declare class Context implements context.Context {
   constructor(parentCtx?: Context, key?: any, value?: any)
 }
 
+interface TimeoutContext extends context.Context{} // merge
+/**
+ * TimeoutContext creates a new cancellable timeout Go context.Context
+ * with a timeout duration specified in seconds.
+ *
+ * NB! Remember to manually call ctx.cancel() when done with the context call.
+ *
+ * Example:
+ *
+ * ```js
+ * // create a new timeout context that is auto cancelled after 5 seconds
+ * //
+ * // note that you can also pass a parent context as second argument like:
+ * // const ctx = new TimeoutContext(5, new Context(null, "someKey", 123))
+ * const ctx = new TimeoutContext(5)
+ *
+ * // associate it to a query
+ * try {
+ *   const record = $app.withContext(ctx).findRecordById("articles", "RECORD_ID")
+ * } catch (err) {
+ *   // error handling...
+ * } finally {
+ *   ctx.cancel()
+ * }
+ *
+ * ```
+ *
+ * @group PocketBase
+ */
+declare class TimeoutContext implements context.Context {
+  constructor(timeoutSec: number, parentCtx?: context.Context)
+
+  /**
+   * Manually cancels the context.
+   */
+  cancel(): void
+}
+
 /**
  * Record model class.
  *
@@ -3360,6 +3398,13 @@ namespace dbx {
   * and those manipulating DB data or schema (e.g. INSERT statements, CREATE TABLE statements).
   */
  interface Builder {
+  /**
+   * Unwrap returns the underlying DB instance this builder is associated with
+   * (usually *dbx.DB or *dbx.Tx).
+   *
+   * This could be useful when operating with nested/wrapped Builder implementations.
+   */
+  unwrap(): Builder
   [key:string]: any;
   /**
    * NewQuery creates a new Query object with the given SQL statement.
@@ -3499,6 +3544,12 @@ namespace dbx {
   * BaseBuilder provides a basic implementation of the Builder interface.
   */
  interface BaseBuilder {
+ }
+ interface BaseBuilder {
+  /**
+   * Unwrap returns the wrapped DB instance that this builder is associated with.
+   */
+  unwrap(): Builder
  }
  interface newBaseBuilder {
   /**
@@ -4225,6 +4276,12 @@ namespace dbx {
    * Clone makes a shallow copy of DB.
    */
   clone(): (DB)
+ }
+ interface DB {
+  /**
+   * Implements [Builder.Unwrap] interface method.
+   */
+  unwrap(): Builder
  }
  interface DB {
   /**
@@ -5425,6 +5482,12 @@ namespace dbx {
  }
  interface Tx {
   /**
+   * Implements [Builder.Unwrap] interface method.
+   */
+  unwrap(): Builder
+ }
+ interface Tx {
+  /**
    * Rollback aborts the transaction.
    */
   rollback(): void
@@ -6137,6 +6200,36 @@ namespace core {
    */
   unsafeWithoutHooks(): App
   /**
+   * WithContext creates a new shallow copy of the current app with its context set to the given one.
+   *
+   * WithContext is often used to customize the default timeouts and/or group the
+   * execution duration of DB queries, transactions and any other app related operation.
+   *
+   * Keep in mind that this context will be used by all queries executed by the new app
+   * instance meaning that technically you can provide a context.Background() for no limits.
+   * Be careful with that!
+   *
+   * For example:
+   *
+   * ```
+   * 	ctx, cancel := context.WithTimeout(app.Context(), 5*time.Second)
+   * 	defer cancel()
+   *
+   * 	ctxApp := app.WithContext(ctx)
+   *
+   * 	// run your queries using the newly created ctxApp
+   * 	// (in the below example both the Find and Save operations share the same context)
+   * 	record, err := ctxApp.FindRecordById("example", "123")
+   * 	record.Set("name", "abc")
+   * 	err = ctxApp.Save(record)
+   * ```
+   */
+  withContext(ctx: context.Context): App
+  /**
+   * Context returns the context associated with the current app instance.
+   */
+  context(): context.Context
+  /**
    * Logger returns the default app logger.
    *
    * If the application is not bootstrapped yet, fallbacks to slog.Default().
@@ -6249,7 +6342,7 @@ namespace core {
    * Please refer to the godoc of the specific CoreApp implementation
    * for details on the backup procedures.
    */
-  createBackup(ctx: context.Context, name: string): void
+  createBackup(name: string): void
   /**
    * RestoreBackup restores the backup with the specified name and restarts
    * the current running application process.
@@ -6262,7 +6355,7 @@ namespace core {
    *
    * NB! This feature is experimental and currently is expected to work only on UNIX based systems.
    */
-  restoreBackup(ctx: context.Context, name: string): void
+  restoreBackup(name: string): void
   /**
    * Restart restarts (aka. replaces) the current running application process.
    *
@@ -6456,19 +6549,9 @@ namespace core {
    */
   delete(model: Model): void
   /**
-   * Delete deletes the specified model from the regular app database
-   * (the context could be used to limit the query execution).
-   */
-  deleteWithContext(ctx: context.Context, model: Model): void
-  /**
    * AuxDelete deletes the specified model from the auxiliary database.
    */
   auxDelete(model: Model): void
-  /**
-   * AuxDeleteWithContext deletes the specified model from the auxiliary database
-   * (the context could be used to limit the query execution).
-   */
-  auxDeleteWithContext(ctx: context.Context, model: Model): void
   /**
    * Save validates and saves the specified model into the regular app database.
    *
@@ -6476,24 +6559,11 @@ namespace core {
    */
   save(model: Model): void
   /**
-   * SaveWithContext is the same as [App.Save()] but allows specifying a context to limit the db execution.
-   *
-   * If you don't want to run validations, use [App.SaveNoValidateWithContext()].
-   */
-  saveWithContext(ctx: context.Context, model: Model): void
-  /**
    * SaveNoValidate saves the specified model into the regular app database without performing validations.
    *
    * If you want to also run validations before persisting, use [App.Save()].
    */
   saveNoValidate(model: Model): void
-  /**
-   * SaveNoValidateWithContext is the same as [App.SaveNoValidate()]
-   * but allows specifying a context to limit the db execution.
-   *
-   * If you want to also run validations before persisting, use [App.SaveWithContext()].
-   */
-  saveNoValidateWithContext(ctx: context.Context, model: Model): void
   /**
    * AuxSave validates and saves the specified model into the auxiliary app database.
    *
@@ -6501,32 +6571,15 @@ namespace core {
    */
   auxSave(model: Model): void
   /**
-   * AuxSaveWithContext is the same as [App.AuxSave()] but allows specifying a context to limit the db execution.
-   *
-   * If you don't want to run validations, use [App.AuxSaveNoValidateWithContext()].
-   */
-  auxSaveWithContext(ctx: context.Context, model: Model): void
-  /**
    * AuxSaveNoValidate saves the specified model into the auxiliary app database without performing validations.
    *
    * If you want to also run validations before persisting, use [App.AuxSave()].
    */
   auxSaveNoValidate(model: Model): void
   /**
-   * AuxSaveNoValidateWithContext is the same as [App.AuxSaveNoValidate()]
-   * but allows specifying a context to limit the db execution.
-   *
-   * If you want to also run validations before persisting, use [App.AuxSaveWithContext()].
-   */
-  auxSaveNoValidateWithContext(ctx: context.Context, model: Model): void
-  /**
    * Validate triggers the OnModelValidate hook for the specified model.
    */
   validate(model: Model): void
-  /**
-   * ValidateWithContext is the same as Validate but allows specifying the ModelEvent context.
-   */
-  validateWithContext(ctx: context.Context, model: Model): void
   /**
    * RunInTransaction wraps fn into a transaction for the regular app database.
    *
@@ -7876,7 +7929,7 @@ namespace core {
    * PreValidate implements the [PreValidator] interface and checks
    * whether the proxy is properly loaded.
    */
-  preValidate(ctx: context.Context, app: App): void
+  preValidate(app: App): void
  }
  interface AuthOrigin {
   /**
@@ -8158,6 +8211,40 @@ namespace core {
    * rely on the app hooks to work.
    */
   unsafeWithoutHooks(): App
+ }
+ interface BaseApp {
+  /**
+   * WithContext creates a new shallow copy of the current app with its context set to the given one.
+   *
+   * WithContext is often used to customize the default timeouts and/or group the
+   * execution duration of DB queries, transactions and any other app related operation.
+   *
+   * Keep in mind that this context will be used by all queries executed by the new app
+   * instance meaning that technically you can provide a context.Background() for no limits.
+   * Be careful with that!
+   *
+   * For example:
+   *
+   * ```
+   * 	ctx, cancel := context.WithTimeout(app.Context(), 5*time.Second)
+   * 	defer cancel()
+   *
+   * 	ctxApp := app.WithContext(ctx)
+   *
+   * 	// run your queries using the newly created ctxApp
+   * 	// (in the below example both the Find and Save operations share the same context)
+   * 	record, err := ctxApp.FindRecordById("example", "123")
+   * 	record.Set("name", "abc")
+   * 	err = ctxApp.Save(record)
+   * ```
+   */
+  withContext(ctx: context.Context): App
+ }
+ interface BaseApp {
+  /**
+   * Context returns the context associated with the current app instance.
+   */
+  context(): context.Context
  }
  interface BaseApp {
   /**
@@ -8676,7 +8763,7 @@ namespace core {
    * Backups are created on demand only. Scheduled protection belongs to the
    * PostgreSQL server (base backups, PITR, managed snapshots).
    */
-  createBackup(ctx: context.Context, name: string): void
+  createBackup(name: string): void
  }
  interface BaseApp {
   /**
@@ -8700,7 +8787,7 @@ namespace core {
    * backup. Other instances sharing the database must be restarted to reload
    * their cached collections and settings.
    */
-  restoreBackup(ctx: context.Context, name: string): void
+  restoreBackup(name: string): void
  }
  interface BaseApp {
   /**
@@ -9644,7 +9731,7 @@ namespace core {
   /**
    * PreValidate defines a function that runs BEFORE the validation hooks.
    */
-  preValidate(ctx: context.Context, app: App): void
+  preValidate(app: App): void
  }
  /**
   * PostValidator defines an optional model interface for registering a
@@ -9656,7 +9743,7 @@ namespace core {
    * PostValidate defines a function that runs AFTER the successful
    * execution of the validation hooks.
    */
-  postValidate(ctx: context.Context, app: App): void
+  postValidate(app: App): void
  }
  interface generateDefaultRandomId {
   /**
@@ -9686,11 +9773,6 @@ namespace core {
   delete(model: Model): void
  }
  interface BaseApp {
-  /**
-   * Delete deletes the specified model from the regular app database
-   * (the context could be used to limit the query execution).
-   */
-  deleteWithContext(ctx: context.Context, model: Model): void
  }
  interface BaseApp {
   /**
@@ -9699,11 +9781,6 @@ namespace core {
   auxDelete(model: Model): void
  }
  interface BaseApp {
-  /**
-   * AuxDeleteWithContext deletes the specified model from the auxiliary database
-   * (the context could be used to limit the query execution).
-   */
-  auxDeleteWithContext(ctx: context.Context, model: Model): void
  }
  interface BaseApp {
   /**
@@ -9714,12 +9791,6 @@ namespace core {
   save(model: Model): void
  }
  interface BaseApp {
-  /**
-   * SaveWithContext is the same as [App.Save()] but allows specifying a context to limit the db execution.
-   *
-   * If you don't want to run validations, use [App.SaveNoValidateWithContext()].
-   */
-  saveWithContext(ctx: context.Context, model: Model): void
  }
  interface BaseApp {
   /**
@@ -9730,13 +9801,6 @@ namespace core {
   saveNoValidate(model: Model): void
  }
  interface BaseApp {
-  /**
-   * SaveNoValidateWithContext is the same as [App.SaveNoValidate()]
-   * but allows specifying a context to limit the db execution.
-   *
-   * If you want to also run validations before persisting, use [App.SaveWithContext()].
-   */
-  saveNoValidateWithContext(ctx: context.Context, model: Model): void
  }
  interface BaseApp {
   /**
@@ -9747,12 +9811,6 @@ namespace core {
   auxSave(model: Model): void
  }
  interface BaseApp {
-  /**
-   * AuxSaveWithContext is the same as [App.AuxSave()] but allows specifying a context to limit the db execution.
-   *
-   * If you don't want to run validations, use [App.AuxSaveNoValidateWithContext()].
-   */
-  auxSaveWithContext(ctx: context.Context, model: Model): void
  }
  interface BaseApp {
   /**
@@ -9763,13 +9821,6 @@ namespace core {
   auxSaveNoValidate(model: Model): void
  }
  interface BaseApp {
-  /**
-   * AuxSaveNoValidateWithContext is the same as [App.AuxSaveNoValidate()]
-   * but allows specifying a context to limit the db execution.
-   *
-   * If you want to also run validations before persisting, use [App.AuxSaveWithContext()].
-   */
-  auxSaveNoValidateWithContext(ctx: context.Context, model: Model): void
  }
  interface BaseApp {
   /**
@@ -9778,10 +9829,6 @@ namespace core {
   validate(model: Model): void
  }
  interface BaseApp {
-  /**
-   * ValidateWithContext is the same as Validate but allows specifying the ModelEvent context.
-   */
-  validateWithContext(ctx: context.Context, model: Model): void
  }
  /**
   * note: expects both builder to use the same driver
@@ -10245,7 +10292,6 @@ namespace core {
  type _siwfpDV = hook.Event
  interface BackupEvent extends _siwfpDV {
   app: App
-  context: context.Context
   name: string // the name of the backup to create/restore.
   exclude: Array<string> // list of dir entries to exclude from the backup create/restore.
  }
@@ -10323,7 +10369,6 @@ namespace core {
  type _sdYrKpL = hook.Event&baseModelEventData
  interface ModelEvent extends _sdYrKpL {
   app: App
-  context: context.Context
   /**
    * Could be any of the ModelEventType* constants, like:
    * - create
@@ -10340,7 +10385,6 @@ namespace core {
  type _sMgiFuZ = hook.Event&baseRecordEventData
  interface RecordEvent extends _sMgiFuZ {
   app: App
-  context: context.Context
   /**
    * Could be any of the ModelEventType* constants, like:
    * - create
@@ -10357,7 +10401,6 @@ namespace core {
  type _sEnRbns = hook.Event&baseCollectionEventData
  interface CollectionEvent extends _sEnRbns {
   app: App
-  context: context.Context
   /**
    * Could be any of the ModelEventType* constants, like:
    * - create
@@ -10546,7 +10589,7 @@ namespace core {
    * PreValidate implements the [PreValidator] interface and checks
    * whether the proxy is properly loaded.
    */
-  preValidate(ctx: context.Context, app: App): void
+  preValidate(app: App): void
  }
  interface ExternalAuth {
   /**
@@ -10707,11 +10750,11 @@ namespace core {
   /**
    * ValidateSettings validates the current field value associated with the provided record.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
   /**
    * ValidateSettings validates the current field settings.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  /**
   * MaxBodySizeCalculator defines an optional field interface for
@@ -10795,7 +10838,7 @@ namespace core {
    * Note that users must call actionFunc() manually if they want to
    * execute the specific record action.
    */
-  intercept(ctx: context.Context, app: App, record: Record, actionName: string, actionFunc: () => void): void
+  intercept(app: App, record: Record, actionName: string, actionFunc: () => void): void
  }
  interface defaultFieldHelpValidationRule {
   /**
@@ -10926,13 +10969,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface AutodateField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface AutodateField {
   /**
@@ -10944,7 +10987,7 @@ namespace core {
   /**
    * Intercept implements the [RecordInterceptor] interface.
    */
-  intercept(ctx: context.Context, app: App, record: Record, actionName: string, actionFunc: () => void): void
+  intercept(app: App, record: Record, actionName: string, actionFunc: () => void): void
  }
  /**
   * BoolField defines "bool" type field to store a single true/false value.
@@ -11055,13 +11098,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface BoolField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  /**
   * DateField defines "date" type field to store a single [types.DateTime] value.
@@ -11184,13 +11227,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface DateField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  /**
   * EditorField defines "editor" type field to store HTML formatted text.
@@ -11315,13 +11358,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface EditorField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface EditorField {
   /**
@@ -11450,13 +11493,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface EmailField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  /**
   * FileField defines "file" type field for managing record file(s).
@@ -11651,13 +11694,13 @@ namespace core {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface FileField {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface FileField {
   /**
@@ -11671,7 +11714,7 @@ namespace core {
    *
    * note: files delete after records deletion is handled globally by the app FileManager hook
    */
-  intercept(ctx: context.Context, app: App, record: Record, actionName: string, actionFunc: () => void): void
+  intercept(app: App, record: Record, actionName: string, actionFunc: () => void): void
  }
  interface FileField {
   /**
@@ -11804,13 +11847,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface GeoPointField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  /**
   * JSONField defines "json" type field for storing any serialized JSON value.
@@ -11928,13 +11971,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface JSONField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface JSONField {
   /**
@@ -12076,13 +12119,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface NumberField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface NumberField {
   /**
@@ -12249,19 +12292,19 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface PasswordField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface PasswordField {
   /**
    * Intercept implements the [RecordInterceptor] interface.
    */
-  intercept(ctx: context.Context, app: App, record: Record, actionName: string, actionFunc: () => void): void
+  intercept(app: App, record: Record, actionName: string, actionFunc: () => void): void
  }
  interface PasswordField {
   /**
@@ -12455,13 +12498,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface RelationField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface RelationField {
   /**
@@ -12626,13 +12669,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface SelectField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface SelectField {
   /**
@@ -12790,7 +12833,7 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface TextField {
   /**
@@ -12802,13 +12845,13 @@ namespace core {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface TextField {
   /**
    * Intercept implements the [RecordInterceptor] interface.
    */
-  intercept(ctx: context.Context, app: App, record: Record, actionName: string, actionFunc: () => void): void
+  intercept(app: App, record: Record, actionName: string, actionFunc: () => void): void
  }
  interface TextField {
   /**
@@ -12937,13 +12980,13 @@ namespace core {
   /**
    * ValidateValue implements [Field.ValidateValue] interface method.
    */
-  validateValue(ctx: context.Context, app: App, record: Record): void
+  validateValue(app: App, record: Record): void
  }
  interface URLField {
   /**
    * ValidateSettings implements [Field.ValidateSettings] interface method.
    */
-  validateSettings(ctx: context.Context, app: App, collection: Collection): void
+  validateSettings(app: App, collection: Collection): void
  }
  interface newFieldsList {
   /**
@@ -13242,7 +13285,7 @@ namespace core {
    * PreValidate implements the [PreValidator] interface and checks
    * whether the proxy is properly loaded.
    */
-  preValidate(ctx: context.Context, app: App): void
+  preValidate(app: App): void
  }
  interface MFA {
   /**
@@ -13463,7 +13506,7 @@ namespace core {
    * PreValidate implements the [PreValidator] interface and checks
    * whether the proxy is properly loaded.
    */
-  preValidate(ctx: context.Context, app: App): void
+  preValidate(app: App): void
  }
  interface OAuth2Code {
   /**
@@ -13597,7 +13640,7 @@ namespace core {
    * PreValidate implements the [PreValidator] interface and checks
    * whether the proxy is properly loaded.
    */
-  preValidate(ctx: context.Context, app: App): void
+  preValidate(app: App): void
  }
  interface OTP {
   /**
@@ -13727,7 +13770,7 @@ namespace core {
   /**
    * PreValidate implements the [PreValidator] interface.
    */
-  preValidate(ctx: context.Context, app: App): void
+  preValidate(app: App): void
  }
  interface Passkey {
   /**
@@ -13808,7 +13851,7 @@ namespace core {
   /**
    * PreValidate implements the [PreValidator] interface.
    */
-  preValidate(ctx: context.Context, app: App): void
+  preValidate(app: App): void
  }
  interface PasskeySession {
   /**
@@ -14814,7 +14857,7 @@ namespace core {
  /**
   * ExpandFetchFunc defines the function that is used to fetch the expanded relation records.
   */
- interface ExpandFetchFunc {(relCollection: Collection, relIds: Array<string>): Array<(Record | undefined)> }
+ interface ExpandFetchFunc {(relField: RelationField, relIds: Array<string>): Array<(Record | undefined)> }
  interface BaseApp {
   /**
    * ExpandRecord expands the relations of a single Record model.
@@ -14965,7 +15008,7 @@ namespace core {
    * PostValidate implements the [PostValidator] interface and defines
    * the Settings model validations.
    */
-  postValidate(ctx: context.Context, app: App): void
+  postValidate(app: App): void
  }
  interface Settings {
   /**
@@ -15428,10 +15471,6 @@ namespace forms {
   (app: CoreApp, record: core.Record): (RecordUpsert)
  }
  interface RecordUpsert {
-  /**
-   * SetContext assigns ctx as context of the current form.
-   */
-  setContext(ctx: context.Context): void
  }
  interface RecordUpsert {
   /**

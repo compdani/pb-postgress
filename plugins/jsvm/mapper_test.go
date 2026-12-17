@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/plugins/jsvm"
+	"github.com/compdani/pb-postgress/plugins/jsvm"
 )
 
 func TestFieldMapper(t *testing.T) {

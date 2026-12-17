@@ -1,15 +1,14 @@
 package core
 
 import (
-	"context"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/compdani/pb-postgress/core/validators"
+	"github.com/compdani/pb-postgress/tools/types"
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 func init() {
@@ -152,7 +151,7 @@ var emptyJSONValues = []string{
 }
 
 // ValidateValue implements [Field.ValidateValue] interface method.
-func (f *JSONField) ValidateValue(ctx context.Context, app App, record *Record) error {
+func (f *JSONField) ValidateValue(app App, record *Record) error {
 	raw, ok := record.GetRaw(f.Name).(types.JSONRaw)
 	if !ok {
 		return validators.ErrUnsupportedValueType
@@ -181,8 +180,8 @@ func (f *JSONField) ValidateValue(ctx context.Context, app App, record *Record) 
 }
 
 // ValidateSettings implements [Field.ValidateSettings] interface method.
-func (f *JSONField) ValidateSettings(ctx context.Context, app App, collection *Collection) error {
-	return validation.ValidateStruct(f,
+func (f *JSONField) ValidateSettings(app App, collection *Collection) error {
+	return validation.ValidateStructWithContext(app.Context(), f,
 		validation.Field(&f.Id, validation.By(DefaultFieldIdValidationRule)),
 		validation.Field(&f.Name, validation.By(DefaultFieldNameValidationRule)),
 		validation.Field(&f.Help, validation.By(DefaultFieldHelpValidationRule)),

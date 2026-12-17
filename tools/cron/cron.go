@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/compdani/pb-postgress/tools/routine"
 )
 
 // Cron is a crontab-like struct for tasks/jobs scheduling.

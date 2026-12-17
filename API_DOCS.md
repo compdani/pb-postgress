@@ -7,26 +7,21 @@
 
 ## Identity
 
-**PgBase** is a drop-in replacement for upstream `[github.com/pocketbase/pocketbase](https://github.com/pocketbase/pocketbase)` with optional PostgreSQL-backed collection records.
+**PgBase** is a fork of upstream [PocketBase](https://pocketbase.io) with its own Go module, `github.com/compdani/pb-postgress`.
 
-- Imports stay unchanged: `github.com/pocketbase/pocketbase`, `.../core`, `.../apis`, etc.
+- Import `github.com/compdani/pb-postgress`, `.../core`, `.../apis`, etc. The packages and most APIs match upstream, but the module path doesn't, so code written for upstream needs its imports changed. See [the backport notes](docs/backports/README.md) for the API differences.
 - PostgreSQL is **opt-in** via `PB_POSTGRES_URL`. Without it, behavior matches standard PocketBase (SQLite only).
 - Public API (`pocketbase.New()`, `core.App`, hooks, routes) is unchanged.
 
 
 
-### Dependency swap
+### Dependency
 
-```go
-// go.mod
-module myapp
-
-go 1.25
-
-require github.com/pocketbase/pocketbase v0.0.0
-
-replace github.com/pocketbase/pocketbase => github.com/compdani/pb-postgress v0.0.0
+```sh
+go get github.com/compdani/pb-postgress@master
 ```
+
+No `replace` directive is needed. Releases up to and including `v0.41.7` still declare `github.com/pocketbase/pocketbase` and need the old `replace github.com/pocketbase/pocketbase => github.com/compdani/pb-postgress <version>` instead.
 
 ---
 
@@ -120,8 +115,8 @@ import (
     "log"
     "os"
 
-    "github.com/pocketbase/pocketbase"
-    "github.com/pocketbase/pocketbase/core"
+    "github.com/compdani/pb-postgress"
+    "github.com/compdani/pb-postgress/core"
 )
 
 func main() {
@@ -349,12 +344,13 @@ Source: `[core/app.go](core/app.go)` — full godoc lives there. This is a conde
 | Records         | `FindRecordById`, `FindAllRecords`, `FindRecordsByFilter`, `FindFirstRecordByFilter`, `CountRecords`, `RecordQuery`, `Save`, `Delete`, `ExpandRecord`, `ExpandRecords`                                      |
 | Auth            | `FindAuthRecordByToken`, `FindAuthRecordByEmail`, `CanAccessRecord`                                                                                                                                         |
 | Auth satellites | `FindAllMFAsByRecord`, `FindAllOTPsByRecord`, `FindAllExternalAuthsByRecord`, `FindAllAuthOriginsByRecord`                                                                                                  |
-| DB (SQLite)     | `DB()`, `ConcurrentDB()`, `NonconcurrentDB()`, `AuxDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()`                                                                                                       |
+| DB              | `DB()`, `ConcurrentDB()`, `NonconcurrentDB()`, `AuxDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()` — wrappers on a `WithContext` copy or in a transaction: call `Unwrap()` before asserting `*dbx.DB` / `*dbx.Tx` |
 | Transactions    | `RunInTransaction(fn)`, `AuxRunInTransaction(fn)`, `TxInfo().OnComplete(fn)`                                                                                                                                |
 | Files / mail    | `NewFilesystem`, `NewFilesystemForCollection`, `NewBackupsFilesystem`, `NewMailClient`                                                                                                                      |
 | Migrations      | `RunSystemMigrations`, `RunAppMigrations`, `RunAllMigrations` — register via `core.AppMigrations`                                                                                                           |
 | Realtime        | `SubscriptionsBroker()`                                                                                                                                                                                     |
-| Backups         | `CreateBackup(ctx, name)`, `RestoreBackup(ctx, name)`                                                                                                                                                       |
+| Context         | `Context()`, `WithContext(ctx)` — shallow copy whose queries, transactions, saves and backups use `ctx`                                                                                                     |
+| Backups         | `CreateBackup(name)`, `RestoreBackup(name)`, `RestoreBackupWithOptions(name, opts)` — use `WithContext(ctx)` to limit them                                                                                  |
 | Unsafe          | `UnsafeWithoutHooks()` — shallow copy without hooks; do not use for normal CRUD                                                                                                                             |
 
 
@@ -593,7 +589,7 @@ On failure after partial copy, the partially created PG table is dropped automat
 Source: `[tests/app.go](tests/app.go)`
 
 ```go
-import "github.com/pocketbase/pocketbase/tests"
+import "github.com/compdani/pb-postgress/tests"
 
 app, err := tests.NewTestApp()
 if err != nil { /* ... */ }

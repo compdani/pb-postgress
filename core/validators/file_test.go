@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
+	"github.com/compdani/pb-postgress/core/validators"
+	"github.com/compdani/pb-postgress/tools/filesystem"
 )
 
 func TestUploadedFileSize(t *testing.T) {

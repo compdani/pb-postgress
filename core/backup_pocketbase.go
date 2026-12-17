@@ -12,7 +12,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 
 	// Pure Go SQLite driver, used only to read data.db from PocketBase
 	// backups being imported. The app database is never SQLite.

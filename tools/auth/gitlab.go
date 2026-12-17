@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/tools/types"
 	"golang.org/x/oauth2"
 )
 
