@@ -10,7 +10,7 @@ See [docs/backports](docs/backports/README.md) for what was ported from each ups
   ctxApp := app.WithContext(ctx)
   record, err := ctxApp.FindRecordById("example", "123")
   ```
-  JSVM hooks can use `$app.withContext(new TimeoutContext(5))`. Remember to call `ctx.cancel()` when done.
+  JSVM hooks can use `$app.withContext(new TimeoutContext(5))`. Remember to call `ctx.cancel()` when done. Unlike upstream, `TimeoutContext` also accepts fractional seconds, and an invalid timeout throws a `TypeError` that hooks can catch.
   ⚠️ **Breaking (Go/JSVM)**, same as upstream:
   - The `*WithContext` methods are removed: `app.SaveWithContext(ctx, m)` → `app.WithContext(ctx).Save(m)`. The same applies to `SaveNoValidate`, `Delete`, `Validate` and their `Aux*` variants.
   - `CreateBackup(ctx, name)` → `WithContext(ctx).CreateBackup(name)`. The same applies to `RestoreBackup` and the PgBase-only `RestoreBackupWithOptions(name, opts)`.
@@ -21,7 +21,7 @@ See [docs/backports](docs/backports/README.md) for what was ported from each ups
 
   PgBase differences: a transaction covers both the main and auxiliary builders, because they share one PostgreSQL database. `WithContext` leaves the optional PostgreSQL builders nil when that connection is disabled. Restores run in place on the context copy without a process restart. Their shared caches are pointers, so the original app sees the result.
 - Fixed `SaveView` (and therefore view collections) and portable backups so they detect transactions through the new DB wrappers. Without the fix, a failed view statement in a context-wrapped transaction would abort the whole PostgreSQL transaction instead of being isolated in a savepoint.
-- Fixed `ClearBootstrap` panicking on unset (nil) optional PostgreSQL builders after the dbx upgrade.
+- Fixed `ClearBootstrap` panicking on unset (nil) optional PostgreSQL builders after the dbx upgrade. Transactions and backups on an app without an initialized database also return an error instead of panicking.
 - Changed the internal JOIN alias delimiter of the filter/rule resolver from `_` to `-` so that collection and field names can no longer produce colliding aliases (upstream v0.43.0; thanks D.Wu for reporting it upstream).
 - Fixed filters and API rules with deeply nested relations failing on PostgreSQL with `table name "..." specified more than once (SQLSTATE 42712)`. PostgreSQL truncates identifiers to 63 bytes, so two relation paths that differed only after that point got the same JOIN alias. Longer aliases now keep a readable prefix plus a hash of the full alias.
 
