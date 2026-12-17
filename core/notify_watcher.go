@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/routine"
+	"github.com/compdani/pb-postgress/tools/security"
 	"github.com/fatih/color"
 	"github.com/fsnotify/fsnotify"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 const systemHookIdNotifyWatcher = "__pbNotifyWatcherSystemHook__"

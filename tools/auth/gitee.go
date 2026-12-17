@@ -6,8 +6,8 @@ import (
 	"io"
 	"strconv"
 
+	"github.com/compdani/pb-postgress/tools/types"
 	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/tools/types"
 	"golang.org/x/oauth2"
 )
 

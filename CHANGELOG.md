@@ -1,4 +1,35 @@
-## Unreleased (upstream v0.42.x backports)
+## Unreleased (upstream v0.42.x–v0.43.1 backports)
+
+See [docs/backports](docs/backports/README.md) for what was ported from each upstream release and how PgBase differs from upstream ([v0.43.x](docs/backports/v0.43.md), [v0.42.x](docs/backports/v0.42.md)).
+
+- ⚠️ **Breaking (Go): PgBase now has its own module path, `github.com/compdani/pb-postgress`.** Import it directly instead of using `replace github.com/pocketbase/pocketbase => github.com/compdani/pb-postgress`. Update `go.mod`, every `github.com/pocketbase/pocketbase/...` import (including generated migration files) and any `-X github.com/pocketbase/pocketbase.Version` build flag. New migrations from `migrate create`/automigrate import the new path. Releases up to and including `v0.41.7` keep the old path. See the [v0.43 migration notes](docs/backports/v0.43.md#migrating-code-built-on-pgbase).
+- Added `app.Context()` and `app.WithContext(ctx)` (upstream v0.43.0). `WithContext` returns a shallow copy of the app. Every query, transaction, save, delete, filesystem and backup operation of the copy uses `ctx`, so one timeout or cancellation can cover a whole unit of work:
+  ```go
+  ctx, cancel := context.WithTimeout(app.Context(), 5*time.Second)
+  defer cancel()
+  ctxApp := app.WithContext(ctx)
+  record, err := ctxApp.FindRecordById("example", "123")
+  ```
+  JSVM hooks can use `$app.withContext(new TimeoutContext(5))`. Remember to call `ctx.cancel()` when done.
+  ⚠️ **Breaking (Go/JSVM)**, same as upstream:
+  - The `*WithContext` methods are removed: `app.SaveWithContext(ctx, m)` → `app.WithContext(ctx).Save(m)`. The same applies to `SaveNoValidate`, `Delete`, `Validate` and their `Aux*` variants.
+  - `CreateBackup(ctx, name)` → `WithContext(ctx).CreateBackup(name)`. The same applies to `RestoreBackup` and the PgBase-only `RestoreBackupWithOptions(name, opts)`.
+  - The `Context` field is removed from `ModelEvent`, `RecordEvent`, `CollectionEvent` and `BackupEvent`. Use `e.App.Context()` instead.
+  - `PreValidate`, `PostValidate`, `Field.ValidateValue`, `Field.ValidateSettings` and `RecordInterceptor.Intercept` no longer take a `ctx` argument. `forms.RecordUpsert.SetContext` is removed.
+  - The app's DB builders on a `WithContext` copy (and in transactions) are wrappers. Code that asserts `*dbx.DB` or `*dbx.Tx` must call `Unwrap()` first, e.g. `app.ConcurrentDB().Unwrap().(*dbx.DB)`.
+  - **dbx moved to `ganigeorgiev.com/pocketbase/dbx` v1.14.0**, which adds `Builder.Unwrap()`. Downstream Go code must replace `github.com/pocketbase/dbx` imports with the new path. Its code is otherwise the same as the v1.12.0 used before.
+
+  PgBase differences: a transaction covers both the main and auxiliary builders, because they share one PostgreSQL database. `WithContext` leaves the optional PostgreSQL builders nil when that connection is disabled. Restores run in place on the context copy without a process restart. Their shared caches are pointers, so the original app sees the result.
+- Fixed `SaveView` (and therefore view collections) and portable backups so they detect transactions through the new DB wrappers. Without the fix, a failed view statement in a context-wrapped transaction would abort the whole PostgreSQL transaction instead of being isolated in a savepoint.
+- Fixed `ClearBootstrap` panicking on unset (nil) optional PostgreSQL builders after the dbx upgrade.
+- Changed the internal JOIN alias delimiter of the filter/rule resolver from `_` to `-` so that collection and field names can no longer produce colliding aliases (upstream v0.43.0; thanks D.Wu for reporting it upstream).
+- Fixed filters and API rules with deeply nested relations failing on PostgreSQL with `table name "..." specified more than once (SQLSTATE 42712)`. PostgreSQL truncates identifiers to 63 bytes, so two relation paths that differed only after that point got the same JOIN alias. Longer aliases now keep a readable prefix plus a hash of the full alias.
+
+- Non-superusers can no longer expand hidden `relation` fields, directly or as a back-relation (`<collection>_via_<field>`). Before, a user who could view both records could use `?expand` to see that they were linked even when the field was hidden (upstream v0.43.1). The expand now leaves the hidden relation out, and superusers are not affected.
+  ⚠️ **Breaking (Go/JSVM):** the optional fetch function of `app.ExpandRecord(record, expands, optFetchFunc)` / `app.ExpandRecords(records, expands, optFetchFunc)` now receives the relation field instead of the related collection: `func(relField *core.RelationField, relIds []string) ([]*core.Record, error)`. The related collection is `relField.CollectionId`. For back-relations `relField` is a synthetic field built for the expand. The instance visibility check on the related collection is unchanged.
+- The deprecated `rel(collection)` expand syntax warning now goes to the app logger instead of the standard `log` package (upstream v0.43.1).
+- Dashboard logs: "Load more" pages are anchored to the newest loaded log instead of the browser clock, so new logs no longer push loaded rows to later pages or duplicate them under heavy logging. The chart's y-axis is wider for 5+ digit totals (upstream v0.42.0/v0.43.1).
+- Bumped `golang.org/x/crypto` to v0.60.0, `golang.org/x/net` to v0.63.0 and the related `golang.org/x/*` dependencies (upstream v0.43.1). Upstream builds its release binaries with Go 1.27.5 for the [latest Go security fixes](https://groups.google.com/g/golang-announce/c/m-SiZ8ZdQyI/m/aUSQXs10AQA). PgBase builds should do the same.
 
 - Hosted OAuth2 sign-in and logout forms require an `Origin` header matching the public origin. HTTPS reverse proxies must preserve the public `Host` and forward `X-Forwarded-Proto: https` or use a same-host HTTPS Application URL. Otherwise, HTTPS form posts are rejected.
 - OAuth2 issuers default to the public origin the client uses. The issuer and sign-in time are carried through the authorization code exchange. Cross-site logout requests require confirmation, and hosted sign-in shares the direct authentication endpoints' method-specific rate limits.

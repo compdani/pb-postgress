@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/apis"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 func TestEnrichRecords(t *testing.T) {
@@ -261,6 +261,140 @@ func TestEnrichRecords(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHiddenRelationEnrichExpand(t *testing.T) {
+	t.Parallel()
+
+	app, _ := tests.NewTestApp(t)
+	defer app.Cleanup()
+
+	user, err := app.FindAuthRecordByEmail("users", "test@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	superuser, err := app.FindAuthRecordByEmail(core.CollectionNameSuperusers, "test@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// stub hidden relation fields
+	demo4, err := app.FindCollectionByNameOrId("demo4")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	field := demo4.Fields.GetByName("self_rel_one")
+	field.SetHidden(true)
+
+	if err := app.Save(demo4); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("direct relation (regular user)", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/?expand=self_rel_one", nil)
+		rec := httptest.NewRecorder()
+
+		requestEvent := new(core.RequestEvent)
+		requestEvent.App = app
+		requestEvent.Request = req
+		requestEvent.Response = rec
+		requestEvent.Auth = user
+
+		record, err := app.FindRecordById(demo4, "qzaqccwrmva4o1n")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = apis.EnrichRecord(requestEvent, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		expanded := record.ExpandedOne("self_rel_one")
+		if expanded != nil {
+			t.Fatalf("Expected expand to not succeed, got\n%v", expanded.PublicExport())
+		}
+	})
+
+	t.Run("direct relation (superuser)", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/?expand=self_rel_one", nil)
+		rec := httptest.NewRecorder()
+
+		requestEvent := new(core.RequestEvent)
+		requestEvent.App = app
+		requestEvent.Request = req
+		requestEvent.Response = rec
+		requestEvent.Auth = superuser
+
+		record, err := app.FindRecordById(demo4, "qzaqccwrmva4o1n")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = apis.EnrichRecord(requestEvent, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		expanded := record.ExpandedOne("self_rel_one")
+		if expanded == nil {
+			t.Fatal("Expected expand to succeed, got nil")
+		}
+	})
+
+	t.Run("back relation (regular user)", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/?expand=demo4_via_self_rel_one", nil)
+		rec := httptest.NewRecorder()
+
+		requestEvent := new(core.RequestEvent)
+		requestEvent.App = app
+		requestEvent.Request = req
+		requestEvent.Response = rec
+		requestEvent.Auth = user
+
+		record, err := app.FindRecordById(demo4, "qzaqccwrmva4o1n")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = apis.EnrichRecord(requestEvent, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		expanded := record.ExpandedAll("demo4_via_self_rel_one")
+		if len(expanded) > 0 {
+			t.Fatalf("Expected expand to not succeed, got\n%v", expanded)
+		}
+	})
+
+	t.Run("back relation (superuser)", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/?expand=demo4_via_self_rel_one", nil)
+		rec := httptest.NewRecorder()
+
+		requestEvent := new(core.RequestEvent)
+		requestEvent.App = app
+		requestEvent.Request = req
+		requestEvent.Response = rec
+		requestEvent.Auth = superuser
+
+		record, err := app.FindRecordById(demo4, "qzaqccwrmva4o1n")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = apis.EnrichRecord(requestEvent, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		expanded := record.ExpandedAll("demo4_via_self_rel_one")
+		if len(expanded) == 0 {
+			t.Fatal("Expected expand to succeed")
+		}
+	})
 }
 
 func TestRecordAuthResponseAuthRuleCheck(t *testing.T) {

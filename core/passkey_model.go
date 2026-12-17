@@ -1,14 +1,13 @@
 package core
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 const (
@@ -70,7 +69,7 @@ func NewPasskey(app App) *Passkey {
 }
 
 // PreValidate implements the [PreValidator] interface.
-func (m *Passkey) PreValidate(ctx context.Context, app App) error {
+func (m *Passkey) PreValidate(app App) error {
 	if m.Record == nil || m.Record.Collection().Name != CollectionNamePasskeys {
 		return errors.New("missing or invalid passkey ProxyRecord")
 	}
@@ -140,7 +139,7 @@ func NewPasskeySession(app App) *PasskeySession {
 }
 
 // PreValidate implements the [PreValidator] interface.
-func (m *PasskeySession) PreValidate(ctx context.Context, app App) error {
+func (m *PasskeySession) PreValidate(app App) error {
 	if m.Record == nil || m.Record.Collection().Name != CollectionNamePasskeySessions {
 		return errors.New("missing or invalid passkey session ProxyRecord")
 	}

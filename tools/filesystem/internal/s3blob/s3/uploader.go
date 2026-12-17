@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/compdani/pb-postgress/tools/routine"
 	"golang.org/x/sync/errgroup"
 )
 

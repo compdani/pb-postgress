@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
+	"github.com/compdani/pb-postgress/tools/subscriptions"
 )
 
 func TestNewDefaultClient(t *testing.T) {

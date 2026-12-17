@@ -3,11 +3,11 @@
 package core
 
 import (
- "os"
- "github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"os"
 )
 
 // DefaultDBConnect opens the configured server database. Local database files are unsupported.
 func DefaultDBConnect(dsn string) (*dbx.DB, error) {
- return ConnectDatabase(os.Getenv("PB_DB_DRIVER"), dsn)
+	return ConnectDatabase(os.Getenv("PB_DB_DRIVER"), dsn)
 }

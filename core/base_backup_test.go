@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
 	_ "modernc.org/sqlite"
 )
 
@@ -27,7 +27,7 @@ func TestPortableBackupRoundTrip(t *testing.T) {
 
 	before := recordCounts(t, app)
 
-	if err := app.CreateBackup(context.Background(), "round.zip"); err != nil {
+	if err := app.CreateBackup("round.zip"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -71,7 +71,7 @@ func TestPortableBackupRoundTrip(t *testing.T) {
 	}
 	fsys.Close()
 
-	if err := app.RestoreBackup(context.Background(), "round.zip"); err != nil {
+	if err := app.RestoreBackup("round.zip"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,7 +128,7 @@ func TestRestorePocketBaseBackup(t *testing.T) {
 
 	writePocketBaseBackup(t, app, "pocketbase.zip", dataDir, "pb_data/")
 
-	if err := app.RestoreBackup(context.Background(), "pocketbase.zip"); err != nil {
+	if err := app.RestoreBackup("pocketbase.zip"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -194,7 +194,7 @@ func TestRestoreRejectsInvalidBackups(t *testing.T) {
 	for _, s := range scenarios {
 		t.Run(s.name, func(t *testing.T) {
 			uploadZip(t, app, "invalid.zip", s.entries)
-			err := app.RestoreBackup(context.Background(), "invalid.zip")
+			err := app.RestoreBackup("invalid.zip")
 			if err == nil || !strings.Contains(err.Error(), s.err) {
 				t.Fatalf("expected error containing %q, got %v", s.err, err)
 			}
@@ -214,7 +214,7 @@ func TestBackupRequiresUnscopedInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := app.CreateBackup(context.Background(), "scoped.zip"); err == nil || !strings.Contains(err.Error(), "scope") {
+	if err := app.CreateBackup("scoped.zip"); err == nil || !strings.Contains(err.Error(), "scope") {
 		t.Fatalf("expected a scope error, got %v", err)
 	}
 }
@@ -393,7 +393,7 @@ func TestRestorePocketBaseTranslatesViews(t *testing.T) {
 	entries := map[string][]byte{"data.db": mustRead(t, filepath.Join(srcDir, "data.db"))}
 	uploadZip(t, app, "views.zip", entries)
 
-	if err := app.RestoreBackup(context.Background(), "views.zip"); err != nil {
+	if err := app.RestoreBackup("views.zip"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -442,7 +442,7 @@ func TestRestoreKeepsMissingCollections(t *testing.T) {
 	app, _ := tests.NewTestApp(t)
 	defer app.Cleanup()
 
-	if err := app.CreateBackup(context.Background(), "keep.zip"); err != nil {
+	if err := app.CreateBackup("keep.zip"); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.Save(core.NewBaseCollection("after_backup")); err != nil {
@@ -450,14 +450,14 @@ func TestRestoreKeepsMissingCollections(t *testing.T) {
 	}
 
 	opts := core.RestoreOptions{DropCollections: false}
-	if err := app.RestoreBackupWithOptions(context.Background(), "keep.zip", opts); err != nil {
+	if err := app.RestoreBackupWithOptions("keep.zip", opts); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.FindCollectionByNameOrId("after_backup"); err != nil {
 		t.Fatalf("expected the collection to be kept: %v", err)
 	}
 
-	if err := app.RestoreBackup(context.Background(), "keep.zip"); err != nil {
+	if err := app.RestoreBackup("keep.zip"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.FindCollectionByNameOrId("after_backup"); err == nil {
@@ -469,7 +469,7 @@ func TestRestoreExcludesCollections(t *testing.T) {
 	app, _ := tests.NewTestApp(t)
 	defer app.Cleanup()
 
-	if err := app.CreateBackup(context.Background(), "excl.zip"); err != nil {
+	if err := app.CreateBackup("excl.zip"); err != nil {
 		t.Fatal(err)
 	}
 	analysis, err := app.AnalyzeBackup(context.Background(), "excl.zip")
@@ -481,7 +481,7 @@ func TestRestoreExcludesCollections(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := core.RestoreOptions{DropCollections: true, ExcludeCollections: []string{"demo1"}}
-	if err := app.RestoreBackupWithOptions(context.Background(), "excl.zip", opts); err != nil {
+	if err := app.RestoreBackupWithOptions("excl.zip", opts); err != nil {
 		t.Fatal(err)
 	}
 	if n := recordCounts(t, app)["demo1"]; n != 0 {
@@ -496,7 +496,7 @@ func TestRestoreExcludesSystemCollections(t *testing.T) {
 	app, _ := tests.NewTestApp(t)
 	defer app.Cleanup()
 
-	if err := app.CreateBackup(context.Background(), "sys.zip"); err != nil {
+	if err := app.CreateBackup("sys.zip"); err != nil {
 		t.Fatal(err)
 	}
 	extra := core.NewAuthCollection("extra_users")
@@ -505,7 +505,7 @@ func TestRestoreExcludesSystemCollections(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := core.RestoreOptions{DropCollections: true, ExcludeCollections: []string{core.CollectionNameSuperusers}}
-	if err := app.RestoreBackupWithOptions(context.Background(), "sys.zip", opts); err != nil {
+	if err := app.RestoreBackupWithOptions("sys.zip", opts); err != nil {
 		t.Fatal(err)
 	}
 	if n := recordCounts(t, app)[core.CollectionNameSuperusers]; n != 0 {
@@ -525,7 +525,7 @@ func TestRestoreRenamesConflictingCollection(t *testing.T) {
 	}
 
 	before := recordCounts(t, app)
-	if err := app.CreateBackup(context.Background(), "rename.zip"); err != nil {
+	if err := app.CreateBackup("rename.zip"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.DB().NewQuery("DELETE FROM {{" + owner.Name + "}}").Execute(); err != nil {
@@ -539,7 +539,7 @@ func TestRestoreRenamesConflictingCollection(t *testing.T) {
 		"view1": {Action: core.ResolutionSkip},
 		"view2": {Action: core.ResolutionSkip},
 	}
-	if err := app.RestoreBackupWithOptions(context.Background(), "rename.zip", opts); err != nil {
+	if err := app.RestoreBackupWithOptions("rename.zip", opts); err != nil {
 		t.Fatal(err)
 	}
 
@@ -576,11 +576,11 @@ func TestRestoreRequiresResolution(t *testing.T) {
 	app, _ := tests.NewTestApp(t)
 	defer app.Cleanup()
 
-	if err := app.CreateBackup(context.Background(), "req.zip"); err != nil {
+	if err := app.CreateBackup("req.zip"); err != nil {
 		t.Fatal(err)
 	}
 	opts := core.RestoreOptions{DropCollections: false, RequireResolution: true}
-	if err := app.RestoreBackupWithOptions(context.Background(), "req.zip", opts); err == nil {
+	if err := app.RestoreBackupWithOptions("req.zip", opts); err == nil {
 		t.Fatal("expected unresolved conflicts to fail")
 	}
 
@@ -595,7 +595,7 @@ func TestRestoreRequiresResolution(t *testing.T) {
 		}
 		opts.Resolutions[c.Id] = core.CollectionResolution{Action: core.ResolutionSkip}
 	}
-	if err := app.RestoreBackupWithOptions(context.Background(), "req.zip", opts); err != nil {
+	if err := app.RestoreBackupWithOptions("req.zip", opts); err != nil {
 		t.Fatalf("expected skipping every conflict to succeed: %v", err)
 	}
 }
@@ -604,7 +604,7 @@ func TestRestoreScopesInstanceToImported(t *testing.T) {
 	app, _ := tests.NewTestApp(t)
 	defer app.Cleanup()
 
-	if err := app.CreateBackup(context.Background(), "scope.zip"); err != nil {
+	if err := app.CreateBackup("scope.zip"); err != nil {
 		t.Fatal(err)
 	}
 	opts := core.RestoreOptions{
@@ -625,7 +625,7 @@ func TestRestoreScopesInstanceToImported(t *testing.T) {
 			opts.Resolutions[c.Id] = core.CollectionResolution{Action: core.ResolutionSkip}
 		}
 	}
-	if err := app.RestoreBackupWithOptions(context.Background(), "scope.zip", opts); err != nil {
+	if err := app.RestoreBackupWithOptions("scope.zip", opts); err != nil {
 		t.Fatal(err)
 	}
 
@@ -653,12 +653,12 @@ func TestRestoreRenameKeepsIndexesUnique(t *testing.T) {
 	if len(users.Indexes) == 0 {
 		t.Skip("fixture users has no indexes")
 	}
-	if err := app.CreateBackup(context.Background(), "idx.zip"); err != nil {
+	if err := app.CreateBackup("idx.zip"); err != nil {
 		t.Fatal(err)
 	}
 	opts := core.DefaultRestoreOptions()
 	opts.Resolutions = map[string]core.CollectionResolution{"users": {Action: core.ResolutionRename, NewName: "users_copy"}}
-	if err := app.RestoreBackupWithOptions(context.Background(), "idx.zip", opts); err != nil {
+	if err := app.RestoreBackupWithOptions("idx.zip", opts); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.FindCollectionByNameOrId("users_copy"); err != nil {
@@ -670,7 +670,7 @@ func TestRestoreWithOtherInstancesSkipsByDefault(t *testing.T) {
 	app, _ := tests.NewTestApp(t)
 	defer app.Cleanup()
 
-	if err := app.CreateBackup(context.Background(), "multi.zip"); err != nil {
+	if err := app.CreateBackup("multi.zip"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.DB().Insert("_instances", dbx.Params{
@@ -683,12 +683,12 @@ func TestRestoreWithOtherInstancesSkipsByDefault(t *testing.T) {
 	}
 
 	// dropping is refused while other instances share the database
-	if err := app.RestoreBackupWithOptions(context.Background(), "multi.zip", core.DefaultRestoreOptions()); err == nil {
+	if err := app.RestoreBackupWithOptions("multi.zip", core.DefaultRestoreOptions()); err == nil {
 		t.Fatal("expected dropping collections to be refused")
 	}
 
 	// without explicit resolutions nothing is replaced
-	if err := app.RestoreBackupWithOptions(context.Background(), "multi.zip", core.RestoreOptions{}); err != nil {
+	if err := app.RestoreBackupWithOptions("multi.zip", core.RestoreOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := recordCounts(t, app)["demo1"]; n != 0 {
@@ -697,7 +697,7 @@ func TestRestoreWithOtherInstancesSkipsByDefault(t *testing.T) {
 
 	// an explicit replace still works for non-system collections
 	opts := core.RestoreOptions{Resolutions: map[string]core.CollectionResolution{"demo1": {Action: core.ResolutionReplace}}}
-	if err := app.RestoreBackupWithOptions(context.Background(), "multi.zip", opts); err != nil {
+	if err := app.RestoreBackupWithOptions("multi.zip", opts); err != nil {
 		t.Fatal(err)
 	}
 	if n := recordCounts(t, app)["demo1"]; n == 0 {
@@ -717,7 +717,7 @@ func TestRestoreUsesSourceInstanceSettings(t *testing.T) {
 	if err := app.Save(app.Settings()); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.CreateBackup(context.Background(), "src.zip"); err != nil {
+	if err := app.CreateBackup("src.zip"); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.DisableInstanceSettings(); err != nil {
@@ -729,7 +729,7 @@ func TestRestoreUsesSourceInstanceSettings(t *testing.T) {
 
 	opts := core.DefaultRestoreOptions()
 	opts.Settings = "instance"
-	if err := app.RestoreBackupWithOptions(context.Background(), "src.zip", opts); err != nil {
+	if err := app.RestoreBackupWithOptions("src.zip", opts); err != nil {
 		t.Fatal(err)
 	}
 	if got := app.Settings().Meta.AppName; got != "source-private" {
@@ -744,7 +744,7 @@ func TestRetryRestoreFilesAfterCopyFailure(t *testing.T) {
 	app, _ := tests.NewTestApp(t)
 	defer app.Cleanup()
 
-	if err := app.CreateBackup(context.Background(), "files.zip"); err != nil {
+	if err := app.CreateBackup("files.zip"); err != nil {
 		t.Fatal(err)
 	}
 	demo1, err := app.FindCollectionByNameOrId("demo1")
@@ -767,7 +767,7 @@ func TestRetryRestoreFilesAfterCopyFailure(t *testing.T) {
 	}
 	defer os.Chmod(dir, 0o700)
 
-	err = app.RestoreBackup(context.Background(), "files.zip")
+	err = app.RestoreBackup("files.zip")
 	if err == nil || !strings.Contains(err.Error(), core.ErrRestoreFiles.Error()) {
 		t.Fatalf("expected a file copy failure, got %v", err)
 	}
@@ -778,7 +778,7 @@ func TestRetryRestoreFilesAfterCopyFailure(t *testing.T) {
 	if n := recordCounts(t, app)["demo1"]; n == 0 {
 		t.Fatal("expected the records to be restored")
 	}
-	if err := app.RestoreBackup(context.Background(), "files.zip"); err == nil {
+	if err := app.RestoreBackup("files.zip"); err == nil {
 		t.Fatal("expected a new restore to be refused while files are pending")
 	}
 
@@ -805,7 +805,7 @@ func TestDiscardRestoreFilesAllowsRestoreAgain(t *testing.T) {
 	app, _ := tests.NewTestApp(t)
 	defer app.Cleanup()
 
-	if err := app.CreateBackup(context.Background(), "discard.zip"); err != nil {
+	if err := app.CreateBackup("discard.zip"); err != nil {
 		t.Fatal(err)
 	}
 	demo1, _ := app.FindCollectionByNameOrId("demo1")
@@ -824,13 +824,13 @@ func TestDiscardRestoreFilesAllowsRestoreAgain(t *testing.T) {
 	}
 	defer os.Chmod(dir, 0o700)
 
-	if err := app.RestoreBackup(context.Background(), "discard.zip"); err == nil {
+	if err := app.RestoreBackup("discard.zip"); err == nil {
 		t.Fatal("expected a file copy failure")
 	}
 	if _, ok, _ := app.PendingRestoreFilesBackup(); !ok {
 		t.Fatal("expected a pending backup name")
 	}
-	if err := app.CreateBackup(context.Background(), "blocked.zip"); err == nil {
+	if err := app.CreateBackup("blocked.zip"); err == nil {
 		t.Fatal("expected creating a backup to be refused while files are pending")
 	}
 
@@ -843,7 +843,7 @@ func TestDiscardRestoreFilesAllowsRestoreAgain(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.RestoreBackup(context.Background(), "discard.zip"); err != nil {
+	if err := app.RestoreBackup("discard.zip"); err != nil {
 		t.Fatalf("expected a restore to be allowed after discarding: %v", err)
 	}
 }

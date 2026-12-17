@@ -1,14 +1,13 @@
 package core_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 func TestGeoPointFieldBaseMethods(t *testing.T) {
@@ -186,7 +185,7 @@ func TestGeoPointFieldValidateValue(t *testing.T) {
 
 	for _, s := range scenarios {
 		t.Run(s.name, func(t *testing.T) {
-			err := s.field.ValidateValue(context.Background(), app, s.record())
+			err := s.field.ValidateValue(app, s.record())
 
 			hasErr := err != nil
 			if hasErr != s.expectError {

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/compdani/pb-postgress/tools/hook"
 )
 
 func TestRouterGroupGroup(t *testing.T) {

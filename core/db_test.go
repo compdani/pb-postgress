@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
 )
 
 func TestGenerateDefaultRandomId(t *testing.T) {
@@ -86,7 +86,7 @@ func TestValidateWithContext(t *testing.T) {
 	testErr := errors.New("test")
 
 	app.OnModelValidate().BindFunc(func(e *core.ModelEvent) error {
-		if v := e.Context.Value("test"); v != 123 {
+		if v := e.App.Context().Value("test"); v != 123 {
 			t.Fatalf("Expected 'test' context value %#v, got %#v", 123, v)
 		}
 		return testErr
@@ -95,7 +95,7 @@ func TestValidateWithContext(t *testing.T) {
 	//nolint:staticcheck
 	ctx := context.WithValue(context.Background(), "test", 123)
 
-	err := app.ValidateWithContext(ctx, u)
+	err := app.WithContext(ctx).Validate(u)
 	if err != testErr {
 		t.Fatalf("Expected error %v, got %v", testErr, err)
 	}

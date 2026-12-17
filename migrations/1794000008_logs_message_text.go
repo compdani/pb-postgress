@@ -1,7 +1,7 @@
 package migrations
 
 import (
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/compdani/pb-postgress/core"
 )
 
 // _logs.message was VARCHAR(255) while MySQL was supported. It becomes TEXT

@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/compdani/pb-postgress/tools/dbutils"
+	"github.com/compdani/pb-postgress/tools/security"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
-	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 // SyncRecordTableSchema compares the two provided collections

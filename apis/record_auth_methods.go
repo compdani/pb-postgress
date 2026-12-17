@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/auth"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/auth"
+	"github.com/compdani/pb-postgress/tools/security"
 	"golang.org/x/oauth2"
 )
 

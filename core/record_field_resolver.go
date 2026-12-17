@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"strings"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/dbutils"
+	"github.com/compdani/pb-postgress/tools/inflector"
+	"github.com/compdani/pb-postgress/tools/search"
+	"github.com/compdani/pb-postgress/tools/security"
+	"github.com/compdani/pb-postgress/tools/types"
 	"github.com/ganigeorgiev/fexpr"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
-	"github.com/pocketbase/pocketbase/tools/inflector"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
 	"github.com/spf13/cast"
 )
 

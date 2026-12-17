@@ -3,8 +3,8 @@ package core
 import (
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/dbutils"
 )
 
 // AuthIdentityExpression uses the same expression as the configured unique

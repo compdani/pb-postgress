@@ -3,9 +3,9 @@ package apis
 import (
 	"net/http"
 
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/security"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 func recordConfirmEmailChange(e *core.RequestEvent) error {

@@ -6,9 +6,9 @@ import (
 	"net/mail"
 	"slices"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/mails/templates"
-	"github.com/pocketbase/pocketbase/tools/mailer"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/mails/templates"
+	"github.com/compdani/pb-postgress/tools/mailer"
 )
 
 // SendRecordAuthAlert sends a new device login alert to the specified auth record.

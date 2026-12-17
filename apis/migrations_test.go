@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/tests"
 )
 
 func TestMigrationsPending(t *testing.T) {

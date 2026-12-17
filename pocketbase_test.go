@@ -1,7 +1,7 @@
 package pocketbase
 
 import (
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/tests"
 	"os"
 	"path/filepath"
 	"testing"

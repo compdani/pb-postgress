@@ -2,7 +2,6 @@ package core_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/filesystem"
+	"github.com/compdani/pb-postgress/tools/list"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 func TestFileFieldBaseMethods(t *testing.T) {
@@ -434,7 +433,7 @@ func TestFileFieldValidateValue(t *testing.T) {
 
 	for _, s := range scenarios {
 		t.Run(s.name, func(t *testing.T) {
-			err := s.field.ValidateValue(context.Background(), app, s.record())
+			err := s.field.ValidateValue(app, s.record())
 
 			hasErr := err != nil
 			if hasErr != s.expectError {
@@ -597,7 +596,7 @@ func TestFileFieldValidateSettings(t *testing.T) {
 			collection := core.NewBaseCollection("test_collection")
 			collection.Fields.Add(field)
 
-			errs := field.ValidateSettings(context.Background(), app, collection)
+			errs := field.ValidateSettings(app, collection)
 
 			tests.TestValidationErrors(t, errs, s.expectErrors)
 		})

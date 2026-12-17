@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/compdani/pb-postgress/core/validators"
+	"github.com/compdani/pb-postgress/tests"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tests"
 )
 
 func TestUniqueId(t *testing.T) {

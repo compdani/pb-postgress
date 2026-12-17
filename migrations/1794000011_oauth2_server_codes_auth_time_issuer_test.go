@@ -3,8 +3,8 @@ package migrations_test
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
 )
 
 func TestOAuth2CodesAuthTimeIssuerMigrationDownUp(t *testing.T) {

@@ -5,22 +5,22 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 type PostgresTableInfo struct {
-	Schema      string `json:"schema"`
-	Table       string `json:"table"`
-	Registered  bool   `json:"registered"`
-	CollectionId string `json:"collectionId"`
+	Schema         string `json:"schema"`
+	Table          string `json:"table"`
+	Registered     bool   `json:"registered"`
+	CollectionId   string `json:"collectionId"`
 	CollectionName string `json:"collectionName"`
 }
 
 type PostgresColumnInfo struct {
-	Name     string `json:"name"`
-	DataType string `json:"dataType"`
-	IsNullable bool `json:"isNullable"`
+	Name       string `json:"name"`
+	DataType   string `json:"dataType"`
+	IsNullable bool   `json:"isNullable"`
 }
 
 // ListPostgresTables returns PostgreSQL tables with registration status.
@@ -43,9 +43,9 @@ func (app *BaseApp) ListPostgresTables(search string) ([]PostgresTableInfo, erro
 		  AND table_name NOT IN ({:metaCollections}, {:metaSchemas})
 		ORDER BY table_name ASC
 	`).Bind(dbx.Params{
-		"schema":         schema,
+		"schema":          schema,
 		"metaCollections": PostgresMetadataCollectionsTable,
-		"metaSchemas":    PostgresMetadataTableSchemasTable,
+		"metaSchemas":     PostgresMetadataTableSchemasTable,
 	})
 
 	if err := query.All(&rows); err != nil {

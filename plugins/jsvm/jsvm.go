@@ -24,6 +24,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/plugins/jsvm/internal/types/generated"
+	"github.com/compdani/pb-postgress/tools/routine"
+	"github.com/compdani/pb-postgress/tools/template"
 	"github.com/dop251/goja"
 	"github.com/dop251/goja_nodejs/buffer"
 	"github.com/dop251/goja_nodejs/console"
@@ -31,10 +35,6 @@ import (
 	"github.com/dop251/goja_nodejs/require"
 	"github.com/fatih/color"
 	"github.com/fsnotify/fsnotify"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/plugins/jsvm/internal/types/generated"
-	"github.com/pocketbase/pocketbase/tools/routine"
-	"github.com/pocketbase/pocketbase/tools/template"
 )
 
 const typesFileName = "types.d.ts"

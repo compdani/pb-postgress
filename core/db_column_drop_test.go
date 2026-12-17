@@ -4,9 +4,9 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/search"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/search"
 )
 
 func listRowidDesc(t *testing.T, app core.App, name string) error {

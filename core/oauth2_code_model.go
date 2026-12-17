@@ -1,15 +1,14 @@
 package core
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 // CollectionNameOAuth2Codes is the system collection that stores the
@@ -53,7 +52,7 @@ func HashOAuth2Code(code string) string {
 
 // PreValidate implements the [PreValidator] interface and checks
 // whether the proxy is properly loaded.
-func (m *OAuth2Code) PreValidate(ctx context.Context, app App) error {
+func (m *OAuth2Code) PreValidate(app App) error {
 	if m.Record == nil || m.Record.Collection().Name != CollectionNameOAuth2Codes {
 		return errors.New("missing or invalid oauth2 code ProxyRecord")
 	}

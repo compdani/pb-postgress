@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/store"
+	"github.com/compdani/pb-postgress/tools/store"
 )
 
 func TestNew(t *testing.T) {

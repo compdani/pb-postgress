@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/bucket"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
+	"github.com/compdani/pb-postgress/tools/bucket"
+	"github.com/compdani/pb-postgress/tools/filesystem"
 )
 
 // TestRemoteClientAgainstBucketServer runs the core remote driver against the

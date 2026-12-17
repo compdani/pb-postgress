@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/auth"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/auth"
 	"golang.org/x/oauth2"
 )
 

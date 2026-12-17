@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/pocketbase/dbx"
 	"io"
 	"math/big"
 	"net/http"
@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/apis"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
 )
 
 const (

@@ -29,24 +29,20 @@ export function logsList(logsSettings) {
         },
     });
 
-    // used as loose guard to prevent new logs to constantly push the old ones to later pages
-    let loadStartDate;
-
     async function load(reset = false) {
         logsSettings.isListLoading = true;
 
         try {
-            let page;
-            if (reset) {
-                page = 1;
-                loadStartDate = new Date().toISOString().replace("T", " ");
-            } else {
-                page = data.lastPage + 1;
-            }
+            const page = reset ? 1 : (data.lastPage + 1);
 
             const normalizedFilter = (logsSettings.presets || []).concat(
                 app.utils.normalizeSearchFilter(logsSettings.filter, ["level", "message", "data"]),
             );
+
+            // prevents new logs to constantly push the old ones to later pages
+            if (page > 1 && data.logs.length > 0) {
+                normalizedFilter.push(`created <= "${data.logs[0].created}"`);
+            }
 
             if (logsSettings.zoom?.min && logsSettings.zoom?.max) {
                 const minDate = new Date(logsSettings.zoom.min * 1000);
@@ -60,8 +56,6 @@ export function logsList(logsSettings) {
                 const max = app.utils.toRFC3339Datetime(maxDate);
 
                 normalizedFilter.push(`created >= "${min}" && created <= "${max}"`);
-            } else {
-                normalizedFilter.push(`created <= "${loadStartDate}"`);
             }
 
             const result = await app.pb.logs.getList(page, perPage, {

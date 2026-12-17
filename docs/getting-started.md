@@ -20,14 +20,20 @@ The executable is based on [`examples/base/main.go`](../examples/base/main.go) a
 PgBase is distributed as a regular Go library package which allows you to build
 your own custom app specific business logic and still have a single portable executable at the end.
 
-In a custom app, keep importing `github.com/pocketbase/pocketbase` and point it at this repository:
+PgBase has its own Go module, `github.com/compdani/pb-postgress`. Add it to your app:
 
 ```sh
-go mod edit -replace github.com/pocketbase/pocketbase=github.com/compdani/pb-postgress@v0.41.1
+go get github.com/compdani/pb-postgress@master
 go mod tidy
 ```
 
-(`v0.41.1` is the [latest release](https://github.com/compdani/pb-postgress/releases/tag/v0.41.1); use a newer tag, a commit or `master` to move to a newer version.) Your app's `go.mod` must also say `go 1.27` or later. Then set `pocketbase.Config{DBDSN}` or the `PB_DB_DSN` variable. A PostgreSQL database is required.
+Use a tag or commit instead of `master` to pin a version. Your app's `go.mod` must also say `go 1.27` or later.
+
+Then set `pocketbase.Config{DBDSN}` or the `PB_DB_DSN` variable. A PostgreSQL database is required.
+
+Releases up to and including `v0.41.7` still use the old module path `github.com/pocketbase/pocketbase`. To use one of those, keep importing that path and add `go mod edit -replace github.com/pocketbase/pocketbase=github.com/compdani/pb-postgress@v0.41.7`.
+
+If your code uses dbx directly, import it as `ganigeorgiev.com/pocketbase/dbx` (the same module as upstream PocketBase v0.43). The old `github.com/pocketbase/dbx` path is no longer compatible with the `dbx.Builder` values PgBase returns. See the [v0.43 backport notes](backports/v0.43.md#migrating-code-built-on-pgbase) for the other API changes.
 
 Here is a minimal example:
 
@@ -40,8 +46,8 @@ Here is a minimal example:
     import (
         "log"
 
-        "github.com/pocketbase/pocketbase"
-        "github.com/pocketbase/pocketbase/core"
+        "github.com/compdani/pb-postgress"
+        "github.com/compdani/pb-postgress/core"
     )
 
     func main() {

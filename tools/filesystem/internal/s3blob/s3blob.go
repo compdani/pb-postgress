@@ -40,9 +40,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pocketbase/pocketbase/tools/filesystem/blob"
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/s3blob/s3"
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/compdani/pb-postgress/tools/filesystem/blob"
+	"github.com/compdani/pb-postgress/tools/filesystem/internal/s3blob/s3"
+	"github.com/compdani/pb-postgress/tools/routine"
 )
 
 const defaultPageSize = 1000

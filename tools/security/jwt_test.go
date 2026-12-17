@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/compdani/pb-postgress/tools/security"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 func TestParseUnverifiedJWT(t *testing.T) {

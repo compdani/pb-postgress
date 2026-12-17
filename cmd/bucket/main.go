@@ -12,7 +12,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/pocketbase/pocketbase/tools/bucket"
+	"github.com/compdani/pb-postgress/tools/bucket"
 )
 
 func main() {

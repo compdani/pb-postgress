@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
+	"github.com/compdani/pb-postgress/core"
 )
 
 // TestOAuth2ServerAsProviderForSameDatabaseApp simulates an app instance

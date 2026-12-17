@@ -10,14 +10,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pocketbase/pocketbase/cmd"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/osutils"
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/compdani/pb-postgress/cmd"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/list"
+	"github.com/compdani/pb-postgress/tools/osutils"
+	"github.com/compdani/pb-postgress/tools/routine"
 	"github.com/spf13/cobra"
 
-	_ "github.com/pocketbase/pocketbase/migrations"
+	_ "github.com/compdani/pb-postgress/migrations"
 )
 
 var _ core.App = (*PocketBase)(nil)

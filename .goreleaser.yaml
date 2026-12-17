@@ -13,7 +13,7 @@ builds:
     main: ./examples/base
     binary: pgbase
     ldflags:
-      - -s -w -X github.com/pocketbase/pocketbase.Version={{ .Version }}
+      - -s -w -X github.com/compdani/pb-postgress.Version={{ .Version }}
     env:
       - CGO_ENABLED=0
     goos:

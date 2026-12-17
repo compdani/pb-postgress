@@ -1,11 +1,12 @@
 package core_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
 )
 
 func TestRunInTransaction(t *testing.T) {
@@ -409,5 +410,28 @@ func TestTransactionFromInnerDeleteHook(t *testing.T) {
 		if found, ok := app.EventCalls[k]; !ok || total != found {
 			t.Fatalf("Expected %q %d calls, got %d", k, total, found)
 		}
+	}
+}
+
+func TestRunInTransactionWithoutDB(t *testing.T) {
+	app := core.NewBaseApp(core.BaseAppConfig{DataDir: t.TempDir()})
+
+	apps := map[string]core.App{
+		"app":         app,
+		"withContext": app.WithContext(context.Background()),
+	}
+
+	for name, a := range apps {
+		t.Run(name, func(t *testing.T) {
+			noop := func(core.App) error { return nil }
+
+			if err := a.RunInTransaction(noop); err == nil {
+				t.Fatal("Expected RunInTransaction error, got nil")
+			}
+
+			if err := a.AuxRunInTransaction(noop); err == nil {
+				t.Fatal("Expected AuxRunInTransaction error, got nil")
+			}
+		})
 	}
 }

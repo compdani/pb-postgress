@@ -3,15 +3,15 @@ package core_test
 import (
 	"context"
 	"database/sql"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/tests"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/store"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/store"
 	"golang.org/x/sync/semaphore"
 )
 

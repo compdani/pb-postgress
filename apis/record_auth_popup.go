@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/security"
 )
 
 // Popup sign-in ("sso" provider) of an auth collection.

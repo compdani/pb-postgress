@@ -2,8 +2,8 @@ package apis
 
 import (
 	"crypto/subtle"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/filesystem"
 	"io"
 	"net/http"
 	"path"

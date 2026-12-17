@@ -1,14 +1,13 @@
 package core_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 func TestRelationFieldBaseMethods(t *testing.T) {
@@ -335,7 +334,7 @@ func TestRelationFieldValidateValue(t *testing.T) {
 
 	for _, s := range scenarios {
 		t.Run(s.name, func(t *testing.T) {
-			err := s.field.ValidateValue(context.Background(), app, s.record())
+			err := s.field.ValidateValue(app, s.record())
 
 			hasErr := err != nil
 			if hasErr != s.expectError {
@@ -479,7 +478,7 @@ func TestRelationFieldValidateSettings(t *testing.T) {
 
 			collection.Fields.Add(field)
 
-			errs := field.ValidateSettings(context.Background(), app, collection)
+			errs := field.ValidateSettings(app, collection)
 
 			tests.TestValidationErrors(t, errs, s.expectErrors)
 		})

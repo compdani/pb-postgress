@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/tests"
 )
 
 // The admin UI searches a collection with `field?~term` over all its fields. On

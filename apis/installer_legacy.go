@@ -7,11 +7,11 @@ import (
 	"os"
 	"strings"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/osutils"
+	"github.com/compdani/pb-postgress/ui"
 	"github.com/fatih/color"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/osutils"
-	"github.com/pocketbase/pocketbase/ui"
 )
 
 // DefaultInstallerFunc is the default PgBase installer function.

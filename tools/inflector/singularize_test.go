@@ -3,7 +3,7 @@ package inflector_test
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/inflector"
+	"github.com/compdani/pb-postgress/tools/inflector"
 )
 
 func TestSingularize(t *testing.T) {

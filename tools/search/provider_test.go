@@ -6,16 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/pocketbase/pocketbase/tests/testdb"
+	"github.com/compdani/pb-postgress/tests/testdb"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/list"
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/list"
 )
 
 func TestNewProvider(t *testing.T) {

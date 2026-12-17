@@ -16,15 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/compdani/pb-postgress/apis"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/filesystem"
+	"github.com/compdani/pb-postgress/tools/mailer"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/types"
 	"github.com/dop251/goja"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
-	"github.com/pocketbase/pocketbase/tools/mailer"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/types"
 	"github.com/spf13/cast"
 )
 
@@ -47,7 +47,7 @@ func TestBindCoreCount(t *testing.T) {
 	vm := goja.New()
 	BindCore(vm)
 
-	testBindsCount(vm, "this", 41, t)
+	testBindsCount(vm, "this", 42, t)
 }
 
 func TestBindCoreSleep(t *testing.T) {
@@ -198,6 +198,61 @@ func TestBindCoreContext(t *testing.T) {
 			if (sub.value(s.key) != s.expected) {
 				throw new("Expected " +s.key + " value " + s.expected + ", got " + sub.value(s.key));
 			}
+		}
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBindCoreTimeoutContext(t *testing.T) {
+	vm := goja.New()
+	BindCore(vm)
+
+	_, err := vm.RunString(`
+		const base = new TimeoutContext(10);
+
+		if (typeof base.cancel != "function") {
+			throw new("Expected the context to have cancel function")
+		}
+
+		const [deadline, ok] = base.deadline()
+		if (!ok) {
+			throw new("Expected the context to be still valid")
+		}
+
+		const nanosec = 1000000000
+
+		const lowThreshold = -2 * nanosec
+		const lowTime = (new DateTime()).add(lowThreshold)
+		if (deadline.before(lowTime.time())) {
+			throw new("Expected deadline to be after " + lowTime.string() + ", got " + deadline.utc().string())
+		}
+
+		const highThreshold = 12 * nanosec
+		const highTime = (new DateTime()).add(highThreshold)
+		if (deadline.after(highTime.time())) {
+			throw new("Expected deadline to be before " + highTime.string() + ", got " + deadline.utc().string())
+		}
+
+		const fractional = new TimeoutContext(1.5);
+		const [fracDeadline] = fractional.deadline()
+		if (fracDeadline.after((new DateTime()).add(2 * nanosec).time())) {
+			throw new("Expected fractional deadline within 2s, got " + fracDeadline.utc().string())
+		}
+
+		try {
+			new TimeoutContext("abc");
+			throw new("Expected invalid timeout to throw")
+		} catch (err) {
+			if (!String(err).includes("TimeoutContext first argument")) {
+				throw err
+			}
+		}
+
+		const sub = new TimeoutContext(10, new Context(null, "test", "123"));
+		if (sub.value("test") != 123) {
+			throw new("Expected 'test' value 123, got " + sub.value("test"))
 		}
 	`)
 	if err != nil {

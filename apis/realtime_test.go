@@ -1,7 +1,6 @@
 package apis_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/apis"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/subscriptions"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 func TestRealtimeConnect(t *testing.T) {
@@ -546,7 +545,6 @@ func TestRealtimeAuthRecordDeleteEvent(t *testing.T) {
 	e := new(core.ModelEvent)
 	e.App = testApp
 	e.Type = core.ModelEventTypeDelete
-	e.Context = context.Background()
 	e.Model = authRecord1
 
 	err = testApp.OnModelAfterDeleteSuccess().Trigger(e)
@@ -895,7 +893,6 @@ func TestRealtimeAuthRecordUnsetOnCollectionDelete(t *testing.T) {
 	e := new(core.ModelEvent)
 	e.App = testApp
 	e.Type = core.ModelEventTypeDelete
-	e.Context = context.Background()
 	e.Model = usersCollection
 
 	err = testApp.OnModelAfterDeleteSuccess().Trigger(e)

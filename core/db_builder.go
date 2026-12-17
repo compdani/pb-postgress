@@ -5,7 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 )
 
 var _ dbx.Builder = (*dualDBBuilder)(nil)
@@ -16,13 +16,30 @@ type dualDBBuilder struct {
 	nonconcurrentDB dbx.Builder
 }
 
+// Unwrap implements the [dbx.Builder.Unwrap] interface method.
+func (b *dualDBBuilder) Unwrap() dbx.Builder {
+	return b.concurrentDB.Unwrap()
+}
+
+// unwrapBuilder returns the builder's underlying [*dbx.DB] or [*dbx.Tx].
+//
+// It returns nil for a nil builder (e.g. before Bootstrap or after
+// ResetBootstrapState), so callers can fall through to their "unknown db"
+// error paths instead of panicking.
+func unwrapBuilder(b dbx.Builder) dbx.Builder {
+	if b == nil {
+		return nil
+	}
+	return b.Unwrap()
+}
+
 // Select implements the [dbx.Builder.Select] interface method.
 func (b *dualDBBuilder) Select(cols ...string) *dbx.SelectQuery {
 	return b.concurrentDB.Select(cols...)
 }
 
 // Model implements the [dbx.Builder.Model] interface method.
-func (b *dualDBBuilder) Model(data interface{}) *dbx.ModelQuery {
+func (b *dualDBBuilder) Model(data any) *dbx.ModelQuery {
 	return b.nonconcurrentDB.Model(data)
 }
 

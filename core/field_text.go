@@ -1,17 +1,16 @@
 package core
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/core/validators"
+	"github.com/compdani/pb-postgress/tools/security"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/core/validators"
-	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/spf13/cast"
 )
 
@@ -176,7 +175,7 @@ func (f *TextField) PrepareValue(record *Record, raw any) (any, error) {
 }
 
 // ValidateValue implements [Field.ValidateValue] interface method.
-func (f *TextField) ValidateValue(ctx context.Context, app App, record *Record) error {
+func (f *TextField) ValidateValue(app App, record *Record) error {
 	newVal, ok := record.GetRaw(f.Name).(string)
 	if !ok {
 		return validators.ErrUnsupportedValueType
@@ -280,8 +279,8 @@ func (f *TextField) ValidatePlainValue(value string) error {
 }
 
 // ValidateSettings implements [Field.ValidateSettings] interface method.
-func (f *TextField) ValidateSettings(ctx context.Context, app App, collection *Collection) error {
-	return validation.ValidateStruct(f,
+func (f *TextField) ValidateSettings(app App, collection *Collection) error {
+	return validation.ValidateStructWithContext(app.Context(), f,
 		validation.Field(&f.Id, validation.By(DefaultFieldIdValidationRule)),
 		validation.Field(&f.Name,
 			validation.By(DefaultFieldNameValidationRule),
@@ -347,7 +346,6 @@ func (f *TextField) checkAutogeneratePattern(value any) error {
 
 // Intercept implements the [RecordInterceptor] interface.
 func (f *TextField) Intercept(
-	ctx context.Context,
 	app App,
 	record *Record,
 	actionName string,

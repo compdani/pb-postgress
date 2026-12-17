@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
-	"github.com/pocketbase/pocketbase/tools/search"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/dbutils"
+	"github.com/compdani/pb-postgress/tools/search"
 )
 
 func TestSimpleFieldResolverUpdateQuery(t *testing.T) {

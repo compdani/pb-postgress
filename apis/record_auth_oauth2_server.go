@@ -19,11 +19,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/security"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 // OAuth2 server endpoints of an auth collection.

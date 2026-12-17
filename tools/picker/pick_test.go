@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/picker"
-	"github.com/pocketbase/pocketbase/tools/search"
+	"github.com/compdani/pb-postgress/tools/picker"
+	"github.com/compdani/pb-postgress/tools/search"
 )
 
 func TestPickFields(t *testing.T) {

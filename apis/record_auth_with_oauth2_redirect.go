@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
-	"github.com/pocketbase/pocketbase/ui"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/subscriptions"
+	"github.com/compdani/pb-postgress/ui"
 )
 
 const (

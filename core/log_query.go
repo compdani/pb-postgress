@@ -3,8 +3,8 @@ package core
 import (
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/types"
 )
 
 // LogInstanceScope restricts logs to the current instance. Unattributed

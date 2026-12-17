@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 )
 
 const paramsKeyMigrationGroupPrefix = "migrationGroup:"

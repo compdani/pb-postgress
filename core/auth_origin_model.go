@@ -1,14 +1,13 @@
 package core
 
 import (
-	"context"
 	"errors"
 	"slices"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/types"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 const CollectionNameAuthOrigins = "_authOrigins"
@@ -50,7 +49,7 @@ func NewAuthOrigin(app App) *AuthOrigin {
 
 // PreValidate implements the [PreValidator] interface and checks
 // whether the proxy is properly loaded.
-func (m *AuthOrigin) PreValidate(ctx context.Context, app App) error {
+func (m *AuthOrigin) PreValidate(app App) error {
 	if m.Record == nil || m.Record.Collection().Name != CollectionNameAuthOrigins {
 		return errors.New("missing or invalid AuthOrigin ProxyRecord")
 	}

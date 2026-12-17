@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 )
 
 // RunInTransaction wraps fn into a transaction for the regular app database.
@@ -23,7 +23,7 @@ func (app *BaseApp) AuxRunInTransaction(fn func(txApp App) error) error {
 }
 
 func (app *BaseApp) runInTransaction(db dbx.Builder, fn func(txApp App) error, isForAuxDB bool) error {
-	switch txOrDB := db.(type) {
+	switch txOrDB := unwrapBuilder(db).(type) {
 	case *dbx.Tx:
 		// run as part of the already existing transaction
 		return fn(app)
@@ -40,7 +40,7 @@ func (app *BaseApp) runInTransaction(db dbx.Builder, fn func(txApp App) error, i
 			}
 		}()
 
-		txErr := txOrDB.Transactional(func(tx *dbx.Tx) error {
+		txErr := txOrDB.TransactionalContext(app.Context(), nil, func(tx *dbx.Tx) error {
 			txApp = app.createTxApp(tx, isForAuxDB)
 			if err := fn(txApp); err != nil {
 				dirtyCaches = txApp.txInfo.takeDirtyCaches()
@@ -94,10 +94,13 @@ func (app *BaseApp) runInTransaction(db dbx.Builder, fn func(txApp App) error, i
 func (app *BaseApp) createTxApp(tx *dbx.Tx, isForAuxDB bool) *BaseApp {
 	clone := *app
 
-	clone.concurrentDB = tx
-	clone.nonconcurrentDB = tx
-	clone.auxConcurrentDB = tx
-	clone.auxNonconcurrentDB = tx
+	// note: PostgreSQL keeps the main and auxiliary data in the same database,
+	// so both pairs share the transaction
+	txDB := &contextDBBuilder{tx, app.Context()}
+	clone.concurrentDB = txDB
+	clone.nonconcurrentDB = txDB
+	clone.auxConcurrentDB = txDB
+	clone.auxNonconcurrentDB = txDB
 
 	clone.txInfo = &TxAppInfo{
 		parent:     app,

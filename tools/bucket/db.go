@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/pocketbase/pocketbase/tools/fileschema"
+	"github.com/compdani/pb-postgress/tools/fileschema"
 	"log"
 	"strings"
 	"time"

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/filesystem"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/filesystem"
 )
 
 // PortableBackupFormat identifies a portable backup archive.
@@ -117,7 +117,11 @@ func (app *BaseApp) writePortableBackup(ctx context.Context, dest string) (err e
 		return err
 	}
 
-	db, ok := app.ConcurrentDB().(*dbx.DB)
+	builder := unwrapBuilder(app.ConcurrentDB())
+	if builder == nil {
+		return errors.New("backups require an initialized database")
+	}
+	db, ok := builder.(*dbx.DB)
 	if !ok {
 		return errors.New("backups cannot be created inside a transaction")
 	}

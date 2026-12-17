@@ -2,11 +2,11 @@ package core_test
 
 import (
 	"errors"
-	"github.com/pocketbase/pocketbase/tests"
+	"github.com/compdani/pb-postgress/tests"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	_ "github.com/pocketbase/pocketbase/migrations"
+	"github.com/compdani/pb-postgress/core"
+	_ "github.com/compdani/pb-postgress/migrations"
 )
 
 // PB_TEST_DB_DSN must name an empty, disposable database.

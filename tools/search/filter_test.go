@@ -4,16 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/compdani/pb-postgress/tests/testdb"
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pocketbase/pocketbase/tests/testdb"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/tools/dbutils"
-	"github.com/pocketbase/pocketbase/tools/search"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/compdani/pb-postgress/tools/dbutils"
+	"github.com/compdani/pb-postgress/tools/search"
 )
 
 func TestFilterDataBuildExpr(t *testing.T) {

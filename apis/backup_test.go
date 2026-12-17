@@ -3,17 +3,16 @@ package apis_test
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
-	"github.com/pocketbase/pocketbase/tools/filesystem/blob"
+	"github.com/compdani/pb-postgress/apis"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tests"
+	"github.com/compdani/pb-postgress/tools/filesystem/blob"
 )
 
 func TestBackupsList(t *testing.T) {
@@ -816,7 +815,7 @@ func TestBackupsRestore(t *testing.T) {
 		URL:     "/api/backups/portable.zip/restore",
 		Headers: invalid.Headers,
 		BeforeTestFunc: func(t testing.TB, app *tests.TestApp, e *core.ServeEvent) {
-			if err := app.CreateBackup(context.Background(), "portable.zip"); err != nil {
+			if err := app.CreateBackup("portable.zip"); err != nil {
 				t.Fatal(err)
 			}
 		},

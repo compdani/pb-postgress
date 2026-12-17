@@ -3,7 +3,7 @@ package core
 import (
 	"fmt"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 

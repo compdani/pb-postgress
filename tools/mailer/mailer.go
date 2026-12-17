@@ -5,8 +5,8 @@ import (
 	"io"
 	"net/mail"
 
+	"github.com/compdani/pb-postgress/tools/hook"
 	"github.com/gabriel-vasile/mimetype"
-	"github.com/pocketbase/pocketbase/tools/hook"
 )
 
 // Message defines a generic email message struct.

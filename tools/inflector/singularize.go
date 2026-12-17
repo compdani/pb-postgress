@@ -4,7 +4,7 @@ import (
 	"log"
 	"regexp"
 
-	"github.com/pocketbase/pocketbase/tools/store"
+	"github.com/compdani/pb-postgress/tools/store"
 )
 
 var compiledPatterns = store.New[string, *regexp.Regexp](nil)

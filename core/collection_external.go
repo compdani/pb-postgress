@@ -3,7 +3,7 @@ package core
 import (
 	"fmt"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 )
 
 // HasPostgres reports whether a PostgreSQL connection is configured and open.

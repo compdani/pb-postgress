@@ -1,18 +1,17 @@
 package core
 
 import (
-	"context"
 	"io/fs"
 	"net"
 	"net/http"
 	"time"
 
-	"github.com/pocketbase/pocketbase/tools/auth"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/mailer"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/search"
-	"github.com/pocketbase/pocketbase/tools/subscriptions"
+	"github.com/compdani/pb-postgress/tools/auth"
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/mailer"
+	"github.com/compdani/pb-postgress/tools/router"
+	"github.com/compdani/pb-postgress/tools/search"
+	"github.com/compdani/pb-postgress/tools/subscriptions"
 	"golang.org/x/crypto/acme/autocert"
 )
 
@@ -97,7 +96,6 @@ type TerminateEvent struct {
 type BackupEvent struct {
 	hook.Event
 	App     App
-	Context context.Context
 	Name    string   // the name of the backup to create/restore.
 	Exclude []string // list of dir entries to exclude from the backup create/restore.
 }
@@ -203,7 +201,6 @@ type ModelEvent struct {
 	hook.Event
 	App App
 	baseModelEventData
-	Context context.Context
 
 	// Could be any of the ModelEventType* constants, like:
 	// - create
@@ -226,7 +223,6 @@ type RecordEvent struct {
 	hook.Event
 	App App
 	baseRecordEventData
-	Context context.Context
 
 	// Could be any of the ModelEventType* constants, like:
 	// - create
@@ -243,7 +239,6 @@ type RecordErrorEvent struct {
 
 func syncModelEventWithRecordEvent(me *ModelEvent, re *RecordEvent) {
 	me.App = re.App
-	me.Context = re.Context
 	me.Type = re.Type
 
 	// @todo enable if after profiling doesn't have significant impact
@@ -259,7 +254,6 @@ func syncModelEventWithRecordEvent(me *ModelEvent, re *RecordEvent) {
 
 func syncRecordEventWithModelEvent(re *RecordEvent, me *ModelEvent) {
 	re.App = me.App
-	re.Context = me.Context
 	re.Type = me.Type
 }
 
@@ -275,7 +269,6 @@ func newRecordEventFromModelEvent(me *ModelEvent) (*RecordEvent, bool) {
 
 	re := new(RecordEvent)
 	re.App = me.App
-	re.Context = me.Context
 	re.Type = me.Type
 	re.Record = record
 
@@ -313,7 +306,6 @@ type CollectionEvent struct {
 	hook.Event
 	App App
 	baseCollectionEventData
-	Context context.Context
 
 	// Could be any of the ModelEventType* constants, like:
 	// - create
@@ -330,14 +322,12 @@ type CollectionErrorEvent struct {
 
 func syncModelEventWithCollectionEvent(me *ModelEvent, ce *CollectionEvent) {
 	me.App = ce.App
-	me.Context = ce.Context
 	me.Type = ce.Type
 	me.Model = ce.Collection
 }
 
 func syncCollectionEventWithModelEvent(ce *CollectionEvent, me *ModelEvent) {
 	ce.App = me.App
-	ce.Context = me.Context
 	ce.Type = me.Type
 	if c, ok := me.Model.(*Collection); ok {
 		ce.Collection = c
@@ -356,7 +346,6 @@ func newCollectionEventFromModelEvent(me *ModelEvent) (*CollectionEvent, bool) {
 
 	ce := new(CollectionEvent)
 	ce.App = me.App
-	ce.Context = me.Context
 	ce.Type = me.Type
 	ce.Collection = record
 

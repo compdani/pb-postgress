@@ -3,7 +3,7 @@ package core
 import (
 	"database/sql"
 	"fmt"
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 )
 
 type TableInfoRow struct {

@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/s3blob/s3"
-	"github.com/pocketbase/pocketbase/tools/filesystem/internal/s3blob/s3/tests"
+	"github.com/compdani/pb-postgress/tools/filesystem/internal/s3blob/s3"
+	"github.com/compdani/pb-postgress/tools/filesystem/internal/s3blob/s3/tests"
 )
 
 func TestS3HeadObject(t *testing.T) {

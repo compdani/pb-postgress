@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/pocketbase/pocketbase/tools/list"
+	"github.com/compdani/pb-postgress/tools/list"
 	"golang.org/x/net/html"
 )
 

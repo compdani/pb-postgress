@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/compdani/pb-postgress/tools/hook"
+	"github.com/compdani/pb-postgress/tools/security"
 	"github.com/domodwyer/mailyak/v3"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 var _ Mailer = (*SMTPClient)(nil)

@@ -2,8 +2,8 @@ package apis
 
 import (
 	"database/sql"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/router"
+	"github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress/tools/router"
 	"net/http"
 )
 
