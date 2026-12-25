@@ -53,6 +53,7 @@ func TestSettingsList(t *testing.T) {
 				`"s3":{`,
 				`"backups":{`,
 				`"batch":{`,
+				`"database":{"maxWriteConns":20,"maxReadConns":120,"maxIdleConns":15,"queryTimeout":0,"statementCache":true}`,
 			},
 			ExpectedEvents: map[string]int{
 				"*":                     0,
@@ -140,6 +141,7 @@ func TestSettingsSet(t *testing.T) {
 				`"s3":{`,
 				`"backups":{`,
 				`"batch":{`,
+				`"database":{"maxWriteConns":20,"maxReadConns":120,"maxIdleConns":15,"queryTimeout":0,"statementCache":true}`,
 			},
 			ExpectedEvents: map[string]int{
 				"*":                         0,
@@ -212,6 +214,52 @@ func TestSettingsSet(t *testing.T) {
 			NotExpectedContent: []string{
 				"secret",
 				"password",
+			},
+			ExpectedEvents: map[string]int{
+				"*":                         0,
+				"OnSettingsUpdateRequest":   1,
+				"OnModelUpdate":             1,
+				"OnModelUpdateExecute":      1,
+				"OnModelAfterUpdateSuccess": 1,
+				"OnModelValidate":           1,
+				"OnSettingsReload":          1,
+			},
+		},
+		{
+			Name:   "authorized as superuser submitting invalid database settings",
+			Method: http.MethodPatch,
+			URL:    "/api/settings",
+			Body:   strings.NewReader(`{"database":{"maxWriteConns":51,"maxReadConns":0,"maxIdleConns":101,"queryTimeout":301}}`),
+			Headers: map[string]string{
+				"Authorization": "eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InN5d2JoZWNuaDQ2cmhtMCIsInR5cGUiOiJhdXRoIiwiY29sbGVjdGlvbklkIjoicGJjXzMxNDI2MzU4MjMiLCJleHAiOjI1MjQ2MDQ0NjEsInJlZnJlc2hhYmxlIjp0cnVlfQ.UXgO3j-0BumcugrFjbd7j0M4MQvbrLggLlcu_YNGjoY",
+			},
+			ExpectedStatus: 400,
+			ExpectedContent: []string{
+				`"database":{`,
+				`"maxWriteConns":{"code":"validation_max_less_equal_than_required"`,
+				`"maxReadConns":{"code":"validation_required"`,
+				`"maxIdleConns":{"code":"validation_max_less_equal_than_required"`,
+				`"queryTimeout":{"code":"validation_max_less_equal_than_required"`,
+			},
+			ExpectedEvents: map[string]int{
+				"*":                       0,
+				"OnModelUpdate":           1,
+				"OnModelAfterUpdateError": 1,
+				"OnModelValidate":         1,
+				"OnSettingsUpdateRequest": 1,
+			},
+		},
+		{
+			Name:   "authorized as superuser updating database settings",
+			Method: http.MethodPatch,
+			URL:    "/api/settings",
+			Body:   strings.NewReader(`{"database":{"maxWriteConns":35,"maxReadConns":80,"maxIdleConns":10,"queryTimeout":25,"statementCache":false}}`),
+			Headers: map[string]string{
+				"Authorization": "eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InN5d2JoZWNuaDQ2cmhtMCIsInR5cGUiOiJhdXRoIiwiY29sbGVjdGlvbklkIjoicGJjXzMxNDI2MzU4MjMiLCJleHAiOjI1MjQ2MDQ0NjEsInJlZnJlc2hhYmxlIjp0cnVlfQ.UXgO3j-0BumcugrFjbd7j0M4MQvbrLggLlcu_YNGjoY",
+			},
+			ExpectedStatus: 200,
+			ExpectedContent: []string{
+				`"database":{"maxWriteConns":35,"maxReadConns":80,"maxIdleConns":10,"queryTimeout":25,"statementCache":false}`,
 			},
 			ExpectedEvents: map[string]int{
 				"*":                         0,

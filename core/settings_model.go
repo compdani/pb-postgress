@@ -93,6 +93,22 @@ func (app *BaseApp) registerSettingsHooks() {
 		Priority: -999,
 	})
 
+	app.OnSettingsReload().Bind(&hook.Handler[*SettingsReloadEvent]{
+		Id: "__pbAppDatabaseOnSettingsReload__",
+		Func: func(e *SettingsReloadEvent) error {
+			if err := e.Next(); err != nil {
+				return err
+			}
+
+			if ba := asBaseApp(e.App); ba != nil {
+				ba.applyDatabaseSettings()
+			}
+
+			return nil
+		},
+		Priority: -999,
+	})
+
 	app.OnCollectionUpdate().Bind(&hook.Handler[*CollectionEvent]{
 		Id: systemHookIdSettings,
 		Func: func(e *CollectionEvent) error {
@@ -148,10 +164,11 @@ type settings struct {
 	Backups      BackupsConfig      `form:"backups" json:"backups"`
 	S3           S3Config           `form:"s3" json:"s3"`
 	Meta         MetaConfig         `form:"meta" json:"meta"`
-	RateLimits   RateLimitsConfig   `form:"rateLimits" json:"rateLimits"`
-	TrustedProxy TrustedProxyConfig `form:"trustedProxy" json:"trustedProxy"`
-	Batch        BatchConfig        `form:"batch" json:"batch"`
-	Logs         LogsConfig         `form:"logs" json:"logs"`
+	RateLimits   RateLimitsConfig       `form:"rateLimits" json:"rateLimits"`
+	TrustedProxy TrustedProxyConfig     `form:"trustedProxy" json:"trustedProxy"`
+	Batch        BatchConfig            `form:"batch" json:"batch"`
+	Database     DatabaseSettingsConfig `form:"database" json:"database"`
+	Logs         LogsConfig             `form:"logs" json:"logs"`
 }
 
 // Settings defines the PgBase app settings.
@@ -207,6 +224,13 @@ func newDefaultSettings() *Settings {
 				Enabled:     false,
 				MaxRequests: 50,
 				Timeout:     3,
+			},
+			Database: DatabaseSettingsConfig{
+				MaxWriteConns:  DefaultDatabaseMaxWriteConns,
+				MaxReadConns:   DefaultDatabaseMaxReadConns,
+				MaxIdleConns:   DefaultDatabaseMaxIdleConns,
+				QueryTimeout:   0,
+				StatementCache: true,
 			},
 			RateLimits: RateLimitsConfig{
 				Enabled: false, // @todo once tested enough enable by default for new installations
@@ -332,6 +356,7 @@ func (s *Settings) PostValidate(app App) error {
 		validation.Field(&s.S3),
 		validation.Field(&s.Backups),
 		validation.Field(&s.Batch),
+		validation.Field(&s.Database),
 		validation.Field(&s.RateLimits),
 		validation.Field(&s.TrustedProxy),
 	)
@@ -819,4 +844,56 @@ func (c RateLimitRule) String() string {
 	}
 
 	return string(raw)
+}
+
+// -------------------------------------------------------------------
+
+const (
+	DefaultDatabaseMaxWriteConns = DefaultDataMaxWriteConns // 20
+	MinDatabaseMaxWriteConns     = 1
+	MaxDatabaseMaxWriteConns     = 50
+
+	DefaultDatabaseMaxReadConns = DefaultDataMaxOpenConns // 120
+	MinDatabaseMaxReadConns     = 1
+	MaxDatabaseMaxReadConns     = 500
+
+	DefaultDatabaseMaxIdleConns = DefaultDataMaxIdleConns // 15
+	MinDatabaseMaxIdleConns     = 1
+	MaxDatabaseMaxIdleConns     = 100
+
+	MinDatabaseQueryTimeout = 0
+	MaxDatabaseQueryTimeout = 300
+)
+
+type DatabaseSettingsConfig struct {
+	// MaxWriteConns limits the open connections of the PostgreSQL write pool
+	// (NonconcurrentDB). Default: 20, Min: 1, Max: 50.
+	MaxWriteConns int `form:"maxWriteConns" json:"maxWriteConns"`
+
+	// MaxReadConns limits the open connections of the PostgreSQL read/aux pool
+	// (ConcurrentDB). Default: 120, Min: 1, Max: 500.
+	MaxReadConns int `form:"maxReadConns" json:"maxReadConns"`
+
+	// MaxIdleConns limits the idle PostgreSQL connections kept open per pool
+	// (capped by each pool's max connections). Default: 15, Min: 1, Max: 100.
+	MaxIdleConns int `form:"maxIdleConns" json:"maxIdleConns"`
+
+	// QueryTimeout overrides the default query timeout in seconds (0 uses the
+	// server default / --queryTimeout flag, 30s). Min: 0, Max: 300.
+	QueryTimeout int `form:"queryTimeout" json:"queryTimeout"`
+
+	// StatementCache toggles the selective per-connection prepared statement
+	// cache. Disable explicitly when running behind transaction-mode poolers
+	// such as PgBouncer. Default: true.
+	StatementCache bool `form:"statementCache" json:"statementCache"`
+}
+
+// Validate makes DatabaseSettingsConfig validatable by implementing [validation.Validatable] interface.
+func (c DatabaseSettingsConfig) Validate() error {
+	return validation.ValidateStruct(&c,
+		validation.Field(&c.MaxWriteConns, validation.Required, validation.Min(MinDatabaseMaxWriteConns), validation.Max(MaxDatabaseMaxWriteConns)),
+		validation.Field(&c.MaxReadConns, validation.Required, validation.Min(MinDatabaseMaxReadConns), validation.Max(MaxDatabaseMaxReadConns)),
+		validation.Field(&c.MaxIdleConns, validation.Required, validation.Min(MinDatabaseMaxIdleConns), validation.Max(MaxDatabaseMaxIdleConns)),
+		validation.Field(&c.QueryTimeout, validation.Min(MinDatabaseQueryTimeout), validation.Max(MaxDatabaseQueryTimeout)),
+	)
 }

@@ -76,20 +76,20 @@ Non-superusers can no longer expand hidden `relation` fields (directly or via `<
 ## 2. Behavioral & Security Changes (Review Before Upgrading)
 
 ### 2.1 Parallel PostgreSQL write transactions (`READ COMMITTED`)
-`NonconcurrentDB()` and `RunInTransaction` no longer serialize all writes on a single connection per process; they now run in parallel on a pool of up to **32 connections** (capped by `DataMaxOpenConns`), and `AuxNonconcurrentDB()` shares `ConcurrentDB()`.
+`NonconcurrentDB()` and `RunInTransaction` no longer serialize all writes on a single connection per process; they now run in parallel on a dedicated write pool defaulting to **20 connections** (configurable live from **1 to 50** under **Settings → Application → Database** / `database.maxWriteConns`), and `AuxNonconcurrentDB()` shares `ConcurrentDB()`.
 
 - **Lost-update risk in custom hooks/handlers:** Any transaction that reads a record, computes a new value from it (e.g., incrementing a counter or debiting a balance), and saves it back **must lock the row** using `core.LockForUpdate`:
   ```go
   record, err := txApp.FindRecordById("counters", id, core.LockForUpdate)
   ```
 - **Deadlocks:** Parallel transactions locking rows in opposite orders can fail with PostgreSQL `SQLSTATE 40P01` (not automatically retried).
-- **PostgreSQL `max_connections`:** Each PgBase instance can now open up to 32 write connections in addition to `DataMaxOpenConns`. Size `max_connections` accordingly in multi-instance deployments.
+- **PostgreSQL `max_connections`:** Each PgBase instance can now open up to `database.maxWriteConns` (default `20`, max `50`) write connections in addition to `database.maxReadConns` (default `120`, max `500`). Tune these live under **Settings → Application → Database** and size PostgreSQL's `max_connections` accordingly in multi-instance deployments.
 
 ### 2.2 `pgx` query execution mode (`exec`) & selective statement caching
 PgBase switched the default `pgx` execution mode from `describe_exec` (2 round trips) to `exec` (1 round trip) and enables selective prepared statement caching for repeated read-only record queries (auto-disables behind PgBouncer-style transaction poolers).
 
 - **Raw SQL `[]byte` parameters (Go):** Under `exec` mode, `pgx` encodes `[]byte` as `bytea`. Custom Go raw SQL queries binding `[]byte` into `TEXT` or `JSONB` columns must pass `string(b)` instead (or set `default_query_exec_mode=describe_exec` in the DSN).
-- **Disabling statement caching:** Add `default_query_exec_mode=exec` to the DSN to keep single-round-trip execution without prepared statement caching.
+- **Disabling statement caching:** Toggle `Enable prepared statement cache` off under **Settings → Application → Database** (`database.statementCache: false`), or add `default_query_exec_mode=exec` to the DSN to keep single-round-trip execution without prepared statement caching.
 
 ### 2.3 Strict auth token rejection, hosted OAuth2 & passkey hardening (HTTP)
 - **Unknown/expired tokens:** Requests with an invalid or expired `Authorization` Bearer token now return **`401 Unauthorized`** via `pbRejectUnknownToken` instead of falling back to guest access. Sign-in / account-recovery endpoints and the `@oauth2` realtime subscription ignore stale tokens; non-Bearer schemes (e.g. `Basic`) pass through to route handlers.

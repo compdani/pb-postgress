@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/compdani/pb-postgress/core"
 	"github.com/compdani/pb-postgress/tests"
 	"github.com/compdani/pb-postgress/tools/mailer"
@@ -83,7 +84,7 @@ func TestSettings_DBExport(t *testing.T) {
 				valueStr = export["value"].(string)
 			}
 
-			expected := `{"superuserIPs":[],"smtp":{"enabled":false,"port":0,"host":"smtp_host","username":"smtp_username","password":"","authMethod":"","tls":false,"localName":""},"backups":{"s3":{"enabled":true,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false}},"s3":{"enabled":false,"bucket":"","region":"","endpoint":"s3_endpoint","accessKey":"","secret":"s3_secret","forcePathStyle":false},"meta":{"accentColor":"","appName":"test_app_name","appURL":"","senderName":"","senderAddress":"","hideControls":false},"rateLimits":{"rules":[],"excludedIPs":[],"enabled":true},"trustedProxy":{"headers":[],"useLeftmostIP":true},"batch":{"enabled":false,"maxRequests":0,"timeout":15,"maxBodySize":0},"logs":{"logFailedSSO":false,"maxDataSize":0,"maxDays":123,"minLevel":0,"logIP":false,"logAuthId":false}}`
+			expected := `{"superuserIPs":[],"smtp":{"enabled":false,"port":0,"host":"smtp_host","username":"smtp_username","password":"","authMethod":"","tls":false,"localName":""},"backups":{"s3":{"enabled":true,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false}},"s3":{"enabled":false,"bucket":"","region":"","endpoint":"s3_endpoint","accessKey":"","secret":"s3_secret","forcePathStyle":false},"meta":{"accentColor":"","appName":"test_app_name","appURL":"","senderName":"","senderAddress":"","hideControls":false},"rateLimits":{"rules":[],"excludedIPs":[],"enabled":true},"trustedProxy":{"headers":[],"useLeftmostIP":true},"batch":{"enabled":false,"maxRequests":0,"timeout":15,"maxBodySize":0},"database":{"maxWriteConns":0,"maxReadConns":0,"maxIdleConns":0,"queryTimeout":0,"statementCache":false},"logs":{"logFailedSSO":false,"maxDataSize":0,"maxDays":123,"minLevel":0,"logIP":false,"logAuthId":false}}`
 			if valueStr != expected {
 				t.Fatalf("Expected exported settings\n%s\ngot\n%s", expected, valueStr)
 			}
@@ -179,7 +180,7 @@ func TestSettingsMarshalJSON(t *testing.T) {
 	}
 	rawStr := string(raw)
 
-	expected := `{"superuserIPs":[],"smtp":{"enabled":false,"port":0,"host":"","username":"abc","authMethod":"","tls":false,"localName":""},"backups":{"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false}},"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false},"meta":{"accentColor":"","appName":"test123","appURL":"","senderName":"","senderAddress":"","hideControls":false},"rateLimits":{"rules":[],"excludedIPs":[],"enabled":false},"trustedProxy":{"headers":[],"useLeftmostIP":false},"batch":{"enabled":false,"maxRequests":0,"timeout":0,"maxBodySize":0},"logs":{"logFailedSSO":false,"maxDataSize":0,"maxDays":0,"minLevel":0,"logIP":false,"logAuthId":false}}`
+	expected := `{"superuserIPs":[],"smtp":{"enabled":false,"port":0,"host":"","username":"abc","authMethod":"","tls":false,"localName":""},"backups":{"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false}},"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false},"meta":{"accentColor":"","appName":"test123","appURL":"","senderName":"","senderAddress":"","hideControls":false},"rateLimits":{"rules":[],"excludedIPs":[],"enabled":false},"trustedProxy":{"headers":[],"useLeftmostIP":false},"batch":{"enabled":false,"maxRequests":0,"timeout":0,"maxBodySize":0},"database":{"maxWriteConns":0,"maxReadConns":0,"maxIdleConns":0,"queryTimeout":0,"statementCache":false},"logs":{"logFailedSSO":false,"maxDataSize":0,"maxDays":0,"minLevel":0,"logIP":false,"logAuthId":false}}`
 
 	if rawStr != expected {
 		t.Fatalf("Expected\n%v\ngot\n%v", expected, rawStr)
@@ -207,6 +208,7 @@ func TestSettingsValidate(t *testing.T) {
 	s.Batch.Enabled = true
 	s.Batch.MaxRequests = -1
 	s.Batch.Timeout = -1
+	s.Database.MaxWriteConns = 0
 	s.RateLimits.Enabled = true
 	s.RateLimits.Rules = nil
 
@@ -224,6 +226,7 @@ func TestSettingsValidate(t *testing.T) {
 		`"s3":{`,
 		`"backups":{`,
 		`"batch":{`,
+		`"database":{`,
 		`"rateLimits":{`,
 	}
 
@@ -960,5 +963,131 @@ func TestRateLimitRuleString(t *testing.T) {
 				t.Fatalf("Expected string\n%s\ngot\n%s", s.expected, result)
 			}
 		})
+	}
+}
+
+func TestDatabaseSettingsConfigValidate(t *testing.T) {
+	t.Parallel()
+
+	scenarios := []struct {
+		name           string
+		config         core.DatabaseSettingsConfig
+		expectedErrors []string
+	}{
+		{
+			"zero values",
+			core.DatabaseSettingsConfig{},
+			[]string{"maxWriteConns", "maxReadConns", "maxIdleConns"},
+		},
+		{
+			"below min",
+			core.DatabaseSettingsConfig{
+				MaxWriteConns: -1,
+				MaxReadConns:  -1,
+				MaxIdleConns:  -1,
+				QueryTimeout:  -1,
+			},
+			[]string{"maxWriteConns", "maxReadConns", "maxIdleConns", "queryTimeout"},
+		},
+		{
+			"above max",
+			core.DatabaseSettingsConfig{
+				MaxWriteConns: 51,
+				MaxReadConns:  501,
+				MaxIdleConns:  101,
+				QueryTimeout:  301,
+			},
+			[]string{"maxWriteConns", "maxReadConns", "maxIdleConns", "queryTimeout"},
+		},
+		{
+			"min boundary",
+			core.DatabaseSettingsConfig{
+				MaxWriteConns:  1,
+				MaxReadConns:   1,
+				MaxIdleConns:   1,
+				QueryTimeout:   0,
+				StatementCache: false,
+			},
+			[]string{},
+		},
+		{
+			"max boundary",
+			core.DatabaseSettingsConfig{
+				MaxWriteConns:  50,
+				MaxReadConns:   500,
+				MaxIdleConns:   100,
+				QueryTimeout:   300,
+				StatementCache: true,
+			},
+			[]string{},
+		},
+		{
+			"defaults",
+			core.DatabaseSettingsConfig{
+				MaxWriteConns:  core.DefaultDatabaseMaxWriteConns,
+				MaxReadConns:   core.DefaultDatabaseMaxReadConns,
+				MaxIdleConns:   core.DefaultDatabaseMaxIdleConns,
+				QueryTimeout:   0,
+				StatementCache: true,
+			},
+			[]string{},
+		},
+	}
+
+	for _, s := range scenarios {
+		t.Run(s.name, func(t *testing.T) {
+			result := s.config.Validate()
+
+			tests.TestValidationErrors(t, result, s.expectedErrors)
+		})
+	}
+}
+
+func TestDatabaseSettingsRuntimeApply(t *testing.T) {
+	t.Parallel()
+
+	app, _ := tests.NewTestApp(t)
+	defer app.Cleanup()
+
+	writeDB := app.NonconcurrentDB().Unwrap().(*dbx.DB).DB()
+	readDB := app.ConcurrentDB().Unwrap().(*dbx.DB).DB()
+
+	// defaults applied on bootstrap (even when fixture _params omits "database")
+	if got := app.Settings().Database.MaxWriteConns; got != 20 {
+		t.Fatalf("Expected default MaxWriteConns 20, got %d", got)
+	}
+	if got := writeDB.Stats().MaxOpenConnections; got != 20 {
+		t.Fatalf("Expected write pool MaxOpenConnections 20, got %d", got)
+	}
+	if got := readDB.Stats().MaxOpenConnections; got != 120 {
+		t.Fatalf("Expected read pool MaxOpenConnections 120, got %d", got)
+	}
+
+	// update settings and verify pools update immediately without restart
+	s, err := app.Settings().Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Database.MaxWriteConns = 12
+	s.Database.MaxReadConns = 60
+	s.Database.MaxIdleConns = 8
+	s.Database.QueryTimeout = 15
+	s.Database.StatementCache = false
+
+	if err := app.Save(s); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := writeDB.Stats().MaxOpenConnections; got != 12 {
+		t.Fatalf("Expected updated write pool MaxOpenConnections 12, got %d", got)
+	}
+	if got := readDB.Stats().MaxOpenConnections; got != 60 {
+		t.Fatalf("Expected updated read pool MaxOpenConnections 60, got %d", got)
+	}
+	if got := app.Settings().Database.StatementCache; got != false {
+		t.Fatalf("Expected StatementCache false, got %v", got)
+	}
+	if got := app.Settings().Database.QueryTimeout; got != 15 {
+		t.Fatalf("Expected QueryTimeout 15, got %d", got)
 	}
 }

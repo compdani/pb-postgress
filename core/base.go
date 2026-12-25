@@ -32,22 +32,18 @@ import (
 )
 
 const (
-	DefaultDataMaxOpenConns int           = 120
-	DefaultDataMaxIdleConns int           = 15
-	DefaultAuxMaxOpenConns  int           = 20
-	DefaultAuxMaxIdleConns  int           = 3
-	DefaultQueryTimeout     time.Duration = 30 * time.Second
+	DefaultDataMaxOpenConns  int           = 120
+	DefaultDataMaxIdleConns  int           = 15
+	DefaultDataMaxWriteConns int           = 20
+	DefaultAuxMaxOpenConns   int           = 20
+	DefaultAuxMaxIdleConns   int           = 3
+	DefaultQueryTimeout      time.Duration = 30 * time.Second
 
 	LocalStorageDirName       string = "storage"
 	LocalBackupsDirName       string = "backups"
 	LocalAutocertCacheDirName string = ".autocert_cache"
 	LocalNotifyDirName        string = ".notify"            // optional watched directory that is used as a cross-platform workaround for synchronizing various runtime states between multiple PgBase instances pointing to the same pb_data
 	LocalTempDirName          string = ".pb_temp_to_delete" // temp pb_data sub directory that will be deleted on each app.Bootstrap()
-
-	// maxDataWriteConns caps the connections of the write pool because it is in
-	// addition to the DataMaxOpenConns ones (PostgreSQL allows 100 connections by
-	// default) and more parallel write transactions rarely improve the throughput.
-	maxDataWriteConns int = 32
 
 	// @todo consider removing after backups refactoring
 	lostFoundDirName string = "lost+found"
@@ -209,6 +205,9 @@ type BaseApp struct {
 	instanceIDCache  *instanceIDCache
 	fileStorageCache *fileStorageCache
 
+	// runtime query timeout override in nanoseconds from application settings (0 = use config.QueryTimeout)
+	queryTimeoutOverride *atomic.Int64
+
 	// keeps the cached collections and settings in line with the changes
 	// made by the other instances of the shared database (see cache_sync.go)
 	cacheSync *cacheSync
@@ -245,10 +244,11 @@ func NewBaseApp(config BaseAppConfig) *BaseApp {
 		ctx:                 baseAppCtx,
 		hooks:               &appHooks{},
 		settings:            newDefaultSettings(),
-		scopeCache:          &scopeCache{},
-		instanceIDCache:     &instanceIDCache{},
-		fileStorageCache:    &fileStorageCache{},
-		store:               store.New[string, any](nil),
+		scopeCache:           &scopeCache{},
+		instanceIDCache:      &instanceIDCache{},
+		fileStorageCache:     &fileStorageCache{},
+		queryTimeoutOverride: &atomic.Int64{},
+		store:                store.New[string, any](nil),
 		collectionsIndex:    &cachedCollectionsIndex{},
 		cron:                cron.New(),
 		subscriptionsBroker: subscriptions.NewBroker(),
@@ -257,6 +257,13 @@ func NewBaseApp(config BaseAppConfig) *BaseApp {
 	app.cacheSync = newCacheSync(app)
 	if os.Getenv("PB_REALTIME_BUS") == "1" {
 		app.config.RealtimeBus = true
+	}
+
+	if config.DataMaxOpenConns > 0 {
+		app.settings.Database.MaxReadConns = min(max(config.DataMaxOpenConns, MinDatabaseMaxReadConns), MaxDatabaseMaxReadConns)
+	}
+	if config.DataMaxIdleConns > 0 {
+		app.settings.Database.MaxIdleConns = min(max(config.DataMaxIdleConns, MinDatabaseMaxIdleConns), MaxDatabaseMaxIdleConns)
 	}
 
 	// apply config defaults
@@ -1432,8 +1439,8 @@ func (app *BaseApp) initDataDB() error {
 		return err
 	}
 	nonconcurrentDB = nonconcurrentDB.WithContext(app.Context())
-	nonconcurrentDB.DB().SetMaxOpenConns(min(app.config.DataMaxOpenConns, maxDataWriteConns))
-	nonconcurrentDB.DB().SetMaxIdleConns(min(app.config.DataMaxIdleConns, maxDataWriteConns))
+	nonconcurrentDB.DB().SetMaxOpenConns(min(app.config.DataMaxOpenConns, DefaultDataMaxWriteConns))
+	nonconcurrentDB.DB().SetMaxIdleConns(min(app.config.DataMaxIdleConns, DefaultDataMaxWriteConns))
 	nonconcurrentDB.DB().SetConnMaxIdleTime(3 * time.Minute)
 
 	if app.IsDev() {
@@ -1451,6 +1458,62 @@ func (app *BaseApp) initDataDB() error {
 	app.nonconcurrentDB = nonconcurrentDB
 
 	return nil
+}
+
+func (app *BaseApp) effectiveQueryTimeout() time.Duration {
+	if app.queryTimeoutOverride != nil {
+		if d := time.Duration(app.queryTimeoutOverride.Load()); d > 0 {
+			return d
+		}
+	}
+
+	return app.config.QueryTimeout
+}
+
+// applyDatabaseSettings updates the live PostgreSQL connection pools,
+// statement cache policy, and query timeout override from the loaded settings.
+func (app *BaseApp) applyDatabaseSettings() {
+	if app.IsTransactional() {
+		return
+	}
+
+	s := app.Settings()
+	s.mu.RLock()
+	cfg := s.Database
+	s.mu.RUnlock()
+
+	maxRead := cfg.MaxReadConns
+	if maxRead <= 0 {
+		maxRead = app.config.DataMaxOpenConns
+	}
+	maxWrite := cfg.MaxWriteConns
+	if maxWrite <= 0 {
+		maxWrite = DefaultDatabaseMaxWriteConns
+	}
+	maxIdle := cfg.MaxIdleConns
+	if maxIdle <= 0 {
+		maxIdle = app.config.DataMaxIdleConns
+	}
+
+	if db, ok := unwrapBuilder(app.concurrentDB).(*dbx.DB); ok && db != nil && db.DB() != nil {
+		db.DB().SetMaxOpenConns(maxRead)
+		db.DB().SetMaxIdleConns(min(maxIdle, maxRead))
+	}
+	if db, ok := unwrapBuilder(app.nonconcurrentDB).(*dbx.DB); ok && db != nil && db.DB() != nil {
+		db.DB().SetMaxOpenConns(maxWrite)
+		db.DB().SetMaxIdleConns(min(maxIdle, maxWrite))
+	}
+
+	setDBStatementCacheEnabled(app.concurrentDB, cfg.StatementCache)
+	setDBStatementCacheEnabled(app.nonconcurrentDB, cfg.StatementCache)
+
+	if app.queryTimeoutOverride != nil {
+		if cfg.QueryTimeout > 0 {
+			app.queryTimeoutOverride.Store(int64(time.Duration(cfg.QueryTimeout) * time.Second))
+		} else {
+			app.queryTimeoutOverride.Store(0)
+		}
+	}
 }
 
 var sqlLogReplacements = []struct {

@@ -1,5 +1,6 @@
 import { settingsSidebar } from "../settingsSidebar";
 import { batchAccordion } from "./batchAccordion";
+import { databaseAccordion } from "./databaseAccordion";
 import { rateLimitAccordion, sortRules } from "./rateLimitAccordion";
 import { superuserAccordion } from "./superuserAccordion";
 import { trustedProxyAccordion } from "./trustedProxyAccordion";
@@ -143,6 +144,13 @@ export function pageApplicationSettings() {
             superuserIPs: settings.superuserIPs || [],
             meta: settings.meta || {},
             batch: settings.batch || {},
+            database: settings.database || {
+                maxWriteConns: 20,
+                maxReadConns: 120,
+                maxIdleConns: 15,
+                queryTimeout: 0,
+                statementCache: true,
+            },
             trustedProxy: settings.trustedProxy || { headers: [] },
             rateLimits: settings.rateLimits || { excludedIPs: [], rules: [] },
         };
@@ -230,6 +238,7 @@ export function pageApplicationSettings() {
                         ),
                         t.div(
                             { className: "col-lg-12" },
+                            () => databaseAccordion(data),
                             () => batchAccordion(data),
                             () => trustedProxyAccordion(data),
                             () => rateLimitAccordion(data),

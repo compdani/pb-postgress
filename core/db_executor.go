@@ -168,7 +168,8 @@ const (
 //     (e.g. an array parameter is always estimated to have 10 elements)
 //   - an outdated prepared statement will abort the transaction it is used in
 type statementCachePolicy struct {
-	disabled atomic.Bool
+	disabled     atomic.Bool
+	userDisabled atomic.Bool
 
 	// approximate number of uses per query, indexed by the query hash
 	// (a collision only results in caching a query a little bit earlier)
@@ -181,7 +182,7 @@ func newStatementCachePolicy() *statementCachePolicy {
 }
 
 func (p *statementCachePolicy) allow(rr *recordRows, query string, args []any) bool {
-	if rr.noCache || p.disabled.Load() {
+	if rr.noCache || p.disabled.Load() || p.userDisabled.Load() {
 		return false
 	}
 
@@ -216,4 +217,24 @@ func isPlainSelect(query string) bool {
 	return strings.HasPrefix(query, "SELECT ") &&
 		strings.Count(query, "SELECT") == 1 &&
 		!strings.Contains(query, "JOIN")
+}
+
+// setDBStatementCacheEnabled toggles the user-controlled statement cache flag
+// on the underlying PostgreSQL pool driver, if present.
+//
+// It does not clear a pooler-triggered auto-disable so PgBouncer compatibility
+// is preserved across settings reloads.
+func setDBStatementCacheEnabled(builder dbx.Builder, enabled bool) {
+	if builder == nil {
+		return
+	}
+
+	db, ok := unwrapBuilder(builder).(*dbx.DB)
+	if !ok || db == nil || db.DB() == nil {
+		return
+	}
+
+	if d, ok := db.DB().Driver().(*statementCacheDriver); ok && d.cache != nil {
+		d.cache.userDisabled.Store(!enabled)
+	}
 }

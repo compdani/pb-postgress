@@ -22,7 +22,7 @@ func execLockRetry(app *BaseApp, maxRetries int) dbx.ExecHookFunc {
 		// wrap with the default timeout context if no custom context is set
 		qCtx := q.Context()
 		if qCtx == nil || qCtx == baseAppCtx {
-			cancelCtx, cancel := context.WithTimeout(app.Context(), app.config.QueryTimeout)
+			cancelCtx, cancel := context.WithTimeout(app.Context(), app.effectiveQueryTimeout())
 			defer func() {
 				cancel()
 				q.WithContext(qCtx) // restore

@@ -41,8 +41,8 @@ Everything lives in **one shared PostgreSQL database** (using `UTF8` encoding) s
 
 Source: [core/base.go](core/base.go), [core/database_config.go](core/database_config.go), [core/db_executor.go](core/db_executor.go), [core/db_tx.go](core/db_tx.go)
 
-- **Read / auxiliary pool (`ConcurrentDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()`):** Uses up to `DataMaxOpenConns` connections (default `120`, idle `15`). Activity log batches use `AuxNonconcurrentDB()` on this pool so they never stall main record writes.
-- **Write pool (`NonconcurrentDB()`):** Despite the upstream-compatible name, `NonconcurrentDB()` is **not** limited to a single connection. It uses a dedicated pool of up to `32` connections (capped by `DataMaxOpenConns`), so `Save`, `Delete`, and `RunInTransaction` run in parallel.
+- **Read / auxiliary pool (`ConcurrentDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()`):** Uses up to `database.maxReadConns` connections (default `120`, min `1`, max `500`; idle default `15`, min `1`, max `100`, configurable at runtime under **Settings → Application → Database** or via `DataMaxOpenConns`/`DataMaxIdleConns`). Activity log batches use `AuxNonconcurrentDB()` on this pool so they never stall main record writes.
+- **Write pool (`NonconcurrentDB()`):** Despite the upstream-compatible name, `NonconcurrentDB()` is **not** limited to a single connection. It uses a dedicated pool of up to `database.maxWriteConns` connections (default `20`, min `1`, max `50`, configurable at runtime under **Settings → Application → Database**), so `Save`, `Delete`, and `RunInTransaction` run in parallel.
 - **`DB()` / `AuxDB()`:** Route `SELECT`/`WITH` queries to the concurrent pool and writes to the write pool (or return the single active `*dbx.Tx` wrapper when inside a transaction). Always call `.Unwrap()` before asserting `*dbx.DB` or `*dbx.Tx`.
 - **Transaction isolation & row locking:** Transactions run in parallel under PostgreSQL's default `READ COMMITTED` isolation. Any read-modify-write inside `RunInTransaction` must lock the row when fetching it with `core.LockForUpdate`:
   ```go
@@ -270,7 +270,7 @@ Source: [core/app.go](core/app.go) — full godoc lives there.
 | Records | `FindRecordById`, `FindRecordsByIds`, `FindAllRecords`, `FindFirstRecordByData`, `FindRecordsByFilter`, `FindFirstRecordByFilter`, `CountRecords`, `RecordQuery`, `Save`, `SaveNoValidate`, `Delete`, `ExpandRecord`, `ExpandRecords` |
 | Auth | `FindAuthRecordByToken`, `FindAuthRecordByEmail`, `CanAccessRecord` |
 | Auth satellites | `FindAllMFAsByRecord`, `FindAllOTPsByRecord`, `FindAllExternalAuthsByRecord`, `FindAllAuthOriginsByRecord` |
-| DB | `DB()`, `ConcurrentDB()`, `NonconcurrentDB()` (parallel write pool, up to 32 conns), `AuxDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()` (shares concurrent pool) — call `.Unwrap()` before asserting `*dbx.DB` / `*dbx.Tx` |
+| DB | `DB()`, `ConcurrentDB()`, `NonconcurrentDB()` (parallel write pool, default 20 conns, configurable 1–50), `AuxDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()` (shares concurrent pool) — call `.Unwrap()` before asserting `*dbx.DB` / `*dbx.Tx` |
 | Transactions | `RunInTransaction(fn)` (parallel PostgreSQL `READ COMMITTED`; use `core.LockForUpdate` for read-modify-write), `AuxRunInTransaction(fn)`, `TxInfo().OnComplete(fn)` |
 | Files / mail | `NewFilesystem`, `NewFilesystemForCollection`, `NewBackupsFilesystem`, `NewMailClient` |
 | Migrations | `RunSystemMigrations`, `RunAppMigrations`, `RunAllMigrations` — register via `core.AppMigrations` |
