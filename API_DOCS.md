@@ -2,18 +2,16 @@
 
 > **Audience:** AI agents and automated tooling building on the **PgBase** fork.
 >
-> **Scope:** Go framework API only — hooks, routes, `core.App`, `*core.BaseApp`, PostgreSQL helpers.
-> For REST endpoints see [README.md](README.md). For standard PocketBase behavior see [upstream Go docs](https://pocketbase.io/docs/go-overview/).
+> **Scope:** Go framework API — lifecycle, PostgreSQL pools & transactions, hooks, routes, `core.App`, `*core.BaseApp`, multi-instance & performance helpers, and testing.
+> For REST endpoints and deployment guides see [README.md](README.md) and [docs/README.md](docs/README.md). For standard upstream PocketBase concepts see [upstream Go docs](https://pocketbase.io/docs/go-overview/).
 
 ## Identity
 
-**PgBase** is a fork of upstream [PocketBase](https://pocketbase.io) with its own Go module, `github.com/compdani/pb-postgress`.
+**PgBase** is a PostgreSQL-backed fork of upstream [PocketBase](https://pocketbase.io) with its own Go module, `github.com/compdani/pb-postgress`.
 
-- Import `github.com/compdani/pb-postgress`, `.../core`, `.../apis`, etc. The packages and most APIs match upstream, but the module path doesn't, so code written for upstream needs its imports changed. See [the backport notes](docs/backports/README.md) for the API differences.
-- PostgreSQL is **opt-in** via `PB_POSTGRES_URL`. Without it, behavior matches standard PocketBase (SQLite only).
-- Public API (`pocketbase.New()`, `core.App`, hooks, routes) is unchanged.
-
-
+- Import `github.com/compdani/pb-postgress`, `.../core`, `.../apis`, etc. The package layout and most APIs match upstream, but the module path differs so upstream Go code needs its imports updated. See [docs/backports/README.md](docs/backports/README.md) for upstream backport details.
+- **PostgreSQL is the only database backend.** There is no SQLite runtime backend (MySQL support was also removed). SQLite is used only to read `data.db` when restoring imported upstream PocketBase backups.
+- Configure the database with `--dbDSN`, `PB_DB_DSN`, `pocketbase.Config{DBDSN: ...}`, or `pb_data/db.json` (written by the web installer). Without a DSN, `serve` starts only the setup installer (`/_/#/pbinstall/<token>`).
 
 ### Dependency
 
@@ -21,90 +19,68 @@
 go get github.com/compdani/pb-postgress@master
 ```
 
-No `replace` directive is needed. Releases up to and including `v0.41.7` still declare `github.com/pocketbase/pocketbase` and need the old `replace github.com/pocketbase/pocketbase => github.com/compdani/pb-postgress <version>` instead.
+Requires **Go 1.27.3 or later**. No `replace` directive is needed. (Releases up to `v0.41.7` still declared `github.com/pocketbase/pocketbase` and required a `replace` directive.)
 
 ---
-
-
 
 ## Architecture
 
-Read this before writing any code. Agents often assume a single database — this fork uses two.
+Everything lives in **one shared PostgreSQL database** (using `UTF8` encoding) so multiple PgBase instances can run against the same database simultaneously:
 
+| Data | Storage | Notes |
+| --- | --- | --- |
+| Collections, records, views, settings, migrations | Shared PostgreSQL | Standard `_collections`, `_params`, `_migrations`, and per-collection tables |
+| Auth satellites & OAuth2 / passkeys | Shared PostgreSQL | `_superusers`, `_mfas`, `_otps`, `_externalAuths`, `_authOrigins`, `_oauth2Codes`, `_passkeys`, `_oauth2ServerRoot` |
+| Activity logs | Shared PostgreSQL | `_logs` (scoped per `instanceId`), written in bulk batches on the concurrent pool |
+| Multi-instance coordination | Shared PostgreSQL | `_instances`, `_cacheVersions`, `_realtimeBoots`, `_realtimeEvents` |
+| File storage metadata & feed | Shared PostgreSQL | `_fileConfig`, `_fileHosts`, `_fileChanges`, `_fileDeleteQueue` |
+| Uploaded file blobs | Local disk, remote file server (`cmd/bucket` or full instance), or S3 | Configured once per database; see [docs/file-storage.md](docs/file-storage.md) |
+| Local bootstrap config | `pb_data/db.json` | Stores DSN, `instanceId`, and `setupPending` flag (owner-only permissions) |
 
-| Layer             | Storage                      | What lives there                                                                         |
-| ----------------- | ---------------------------- | ---------------------------------------------------------------------------------------- |
-| System            | SQLite (`pb_data`)           | Settings, superusers, collection metadata cache, non-PG collections, logs, file metadata |
-| Records (PG mode) | PostgreSQL                   | Records for `postgresRecords` and `external` collections                                 |
-| PG metadata       | PostgreSQL                   | `_pb_collections`, `_pb_table_schemas` (multi-instance sync)                             |
-| Auth satellites   | PostgreSQL (when PG enabled) | `_mfas`, `_otps`, `_externalAuths`, `_authOrigins`                                       |
+### Connection pools, transactions & query execution
 
+Source: [core/base.go](core/base.go), [core/database_config.go](core/database_config.go), [core/db_executor.go](core/db_executor.go), [core/db_tx.go](core/db_tx.go)
 
-**Key rule:** Hooks and record APIs (`app.FindRecordById`, `app.OnRecordCreate`, etc.) work the same regardless of backing store. Routing to SQLite or PostgreSQL is internal.
-
-### Decision flow
-
-```mermaid
-flowchart TD
-    start[Agent starts task] --> identify{Needs Postgres?}
-    identify -->|No| standardPB[Use standard PocketBase Go patterns]
-    identify -->|Yes| checkEnv[Set PB_POSTGRES_URL]
-    checkEnv --> mode{Collection mode?}
-    mode -->|New collection| newPG["collection.PostgresRecords = true before Save()"]
-    mode -->|Existing PG table| import["ba.ImportPostgresTable()"]
-    mode -->|Existing SQLite collection| migrate["ba.MigrateCollectionToPostgres()"]
-    newPG --> hooks[Use normal hooks and routes]
-    import --> hooks
-    migrate --> hooks
-    hooks --> customSQL{Custom SQL needed?}
-    customSQL -->|Yes| recordDB["ba.RecordReadDB(c) / RecordWriteDB(c)"]
-    customSQL -->|No| appAPI["app.RecordQuery(), app.FindRecordById(), etc."]
-```
-
-
-
-
-
-### Collection storage modes
-
-
-| Mode                | Flags                                              | PB manages table schema? | Record DB  |
-| ------------------- | -------------------------------------------------- | ------------------------ | ---------- |
-| Default SQLite      | (none)                                             | Yes (SQLite)             | SQLite     |
-| PB-managed Postgres | `postgresRecords: true`                            | Yes (PostgreSQL)         | PostgreSQL |
-| External/imported   | `external: true`                                   | No                       | PostgreSQL |
-| Auth satellites     | `_mfas`, `_otps`, `_externalAuths`, `_authOrigins` | Yes (when PG enabled)    | PostgreSQL |
-
+- **Read / auxiliary pool (`ConcurrentDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()`):** Uses up to `DataMaxOpenConns` connections (default `120`, idle `15`). Activity log batches use `AuxNonconcurrentDB()` on this pool so they never stall main record writes.
+- **Write pool (`NonconcurrentDB()`):** Despite the upstream-compatible name, `NonconcurrentDB()` is **not** limited to a single connection. It uses a dedicated pool of up to `32` connections (capped by `DataMaxOpenConns`), so `Save`, `Delete`, and `RunInTransaction` run in parallel.
+- **`DB()` / `AuxDB()`:** Route `SELECT`/`WITH` queries to the concurrent pool and writes to the write pool (or return the single active `*dbx.Tx` wrapper when inside a transaction). Always call `.Unwrap()` before asserting `*dbx.DB` or `*dbx.Tx`.
+- **Transaction isolation & row locking:** Transactions run in parallel under PostgreSQL's default `READ COMMITTED` isolation. Any read-modify-write inside `RunInTransaction` must lock the row when fetching it with `core.LockForUpdate`:
+  ```go
+  err := app.RunInTransaction(func(txApp core.App) error {
+      record, err := txApp.FindRecordById("counters", id, core.LockForUpdate)
+      if err != nil {
+          return err
+      }
+      record.Set("count", record.GetInt("count")+1)
+      return txApp.Save(record)
+  })
+  ```
+  Conflicting lock orders can return PostgreSQL deadlock error `SQLSTATE 40P01`.
+- **Query execution & selective statement caching:** Defaults to `pgx.QueryExecModeExec` (1 round trip, uncached) plus selective prepared statement caching for frequently repeated read-only record queries (by-ID lookups and parameterless selects outside of transactions, views, and external collections). Stale plans after DDL are retried uncached, and the cache disables itself automatically behind poolers that do not support prepared statements (e.g. PgBouncer in transaction mode). Override via DSN (`default_query_exec_mode=exec` or `default_query_exec_mode=describe_exec`).
 
 ---
 
-
-
 ## App Lifecycle
 
-Source: `[pocketbase.go](pocketbase.go)`, `[core/base.go](core/base.go)`
+Source: [pocketbase.go](pocketbase.go), [core/base.go](core/base.go)
 
-
-| Step           | API                                              | Notes                                                                           |
-| -------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
-| Create         | `pocketbase.New()` or `NewWithConfig(Config)`    | App is **not** bootstrapped yet — no DB, settings, or migrations                |
-| Register hooks | `app.OnServe().BindFunc(...)`, etc.              | Do this **before** `Start()`                                                    |
-| Start          | `app.Start()`                                    | Registers CLI commands (`serve`, `superuser`), calls `Bootstrap()`, runs server |
-| Manual serve   | `app.Bootstrap()` then `apis.Serve(app, config)` | For embedding without CLI (`[apis/serve.go](apis/serve.go)`)                    |
-
-
-
+| Step | API | Notes |
+| --- | --- | --- |
+| Create | `pocketbase.New()` or `pocketbase.NewWithConfig(Config)` | App is **not** bootstrapped yet — no DB, settings, or migrations |
+| Register hooks | `app.OnServe().BindFunc(...)`, `app.OnRecordCreate(...).BindFunc(...)` | Register **before** `Start()` / `Bootstrap()` |
+| Start | `app.Start()` | Registers CLI commands (`serve`, `superuser`, `migrate`, etc.), calls `Bootstrap()`, starts server |
+| Manual serve | `app.Bootstrap()` then `apis.Serve(app, config)` | For embedding without CLI ([apis/serve.go](apis/serve.go)) |
 
 ### Bootstrap sequence (internal)
 
-1. `initDataDB()` + `initAuxDB()` (SQLite)
-2. `initPostgresDB()` if `PB_POSTGRES_URL` is set
-3. `RunSystemMigrations()`
-4. If PG: `InitPostgresMetadata()` → `SyncCollectionsFromPostgres()`
-5. `ReloadCachedCollections()`
-6. If PG: `InitPostgresSatelliteTables()`
-
-Set `PB_POSTGRES_URL` **before** `Bootstrap()` / `Start()`.
+1. `initDataDB()` — loads DSN from `Config.DBDSN` → `PB_DB_DSN` → `pb_data/db.json` and opens `concurrentDB` + `nonconcurrentDB` pools
+2. `initAuxDB()` — attaches `auxConcurrentDB` / `auxNonconcurrentDB` to the concurrent pool
+3. `initLogger()` — initializes batched `_logs` writer (multi-row `INSERT` when no custom `_logs` model hooks are bound)
+4. `RunSystemMigrations()` — ensures system tables and schema exist in PostgreSQL
+5. `initInstance()` — ensures this instance's row exists in `_instances` and warms the scope cache
+6. `ReloadCachedCollections()` — loads `_collections` into the in-memory store (with indexed lookup)
+7. `ReloadSettings()` — loads `_params` settings (shared + optional per-instance row)
+8. `cacheSync.start()` — starts PostgreSQL `LISTEN pb_cache` + polling sync, realtime auth sweep, and (when `PB_REALTIME_BUS=1`) cross-instance realtime bus
 
 ### Minimal canonical example
 
@@ -112,143 +88,110 @@ Set `PB_POSTGRES_URL` **before** `Bootstrap()` / `Start()`.
 package main
 
 import (
-    "log"
-    "os"
+	"log"
+	"os"
 
-    "github.com/compdani/pb-postgress"
-    "github.com/compdani/pb-postgress/core"
+	"github.com/compdani/pb-postgress"
+	"github.com/compdani/pb-postgress/apis"
+	"github.com/compdani/pb-postgress/core"
 )
 
 func main() {
-    os.Setenv("PB_POSTGRES_URL", "postgres://user:pass@localhost:5432/mydb?sslmode=disable")
-    // os.Setenv("PB_POSTGRES_SCHEMA", "public") // optional
+	app := pocketbase.NewWithConfig(pocketbase.Config{
+		DBDSN: os.Getenv("PB_DB_DSN"), // or pass --dbDSN on the CLI
+	})
 
-    app := pocketbase.New()
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		api := se.Router.Group("/api/custom").Bind(apis.RequireAuth("users"))
 
-    app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-        se.Router.GET("/health", func(re *core.RequestEvent) error {
-            return re.JSON(200, map[string]bool{"ok": true})
-        })
-        return se.Next()
-    })
+		api.POST("/increment/{id}", func(re *core.RequestEvent) error {
+			return re.App.RunInTransaction(func(txApp core.App) error {
+				rec, err := txApp.FindRecordById("counters", re.Request.PathValue("id"), core.LockForUpdate)
+				if err != nil {
+					return re.NotFoundError("", err)
+				}
+				rec.Set("value", rec.GetInt("value")+1)
+				if err := txApp.Save(rec); err != nil {
+					return err
+				}
+				return re.JSON(200, rec)
+			})
+		})
 
-    app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
-        if err := e.Next(); err != nil {
-            return err
-        }
-        ba := core.AsBaseApp(e.App)
-        if ba == nil || !ba.HasPostgres() {
-            return nil
-        }
-        // Optional: import an existing PG table at startup
-        _, err := ba.ImportPostgresTable(core.PostgresImportConfig{
-            Schema:         "public",
-            Table:          "products",
-            CollectionName: "products",
-        })
-        return err
-    })
+		return se.Next()
+	})
 
-    if err := app.Start(); err != nil {
-        log.Fatal(err)
-    }
+	if err := app.Start(); err != nil {
+		log.Fatal(err)
+	}
 }
 ```
 
-
-
 ### Entry point types
 
-
-| Type                    | File            | Role                                                       |
-| ----------------------- | --------------- | ---------------------------------------------------------- |
-| `pocketbase.PocketBase` | `pocketbase.go` | CLI launcher; embeds `core.App`                            |
-| `pocketbase.Config`     | `pocketbase.go` | `DefaultDataDir`, `DefaultDev`, DB pool sizes, `DBConnect` |
-| `core.App`              | `core/app.go`   | Main interface — do not implement manually                 |
-| `core.BaseApp`          | `core/base.go`  | Default implementation; exposes all hooks                  |
-
+| Type | File | Role |
+| --- | --- | --- |
+| `pocketbase.PocketBase` | [pocketbase.go](pocketbase.go) | CLI launcher; embeds `core.App` |
+| `pocketbase.Config` | [pocketbase.go](pocketbase.go) | `DBDSN`, `DBDriver`, `DefaultDataDir`, `DefaultDev`, `DefaultEncryptionEnv`, `DefaultQueryTimeout`, `DataMaxOpenConns`, `DataMaxIdleConns`, `AuxMaxOpenConns`, `AuxMaxIdleConns`, `DBConnect`, `HideStartBanner` |
+| `core.BaseAppConfig` | [core/base.go](core/base.go) | Underlying app config (also includes `RealtimeBus bool`, overridden by `PB_REALTIME_BUS=1`) |
+| `core.App` | [core/app.go](core/app.go) | Main interface — do not implement manually |
+| `core.BaseApp` | [core/base.go](core/base.go) | Default implementation; unwrap via `core.AsBaseApp(app)` |
 
 ---
 
-
-
 ## Hook System
 
-Source: `[core/base.go](core/base.go)`, `[tools/hook/](tools/hook/)`
+Source: [core/base.go](core/base.go), [tools/hook/](tools/hook/)
 
 ### Agent-critical patterns
 
-1. **Every handler must call** `e.Next()` or the chain stops.
-2. **Tagged hooks** filter by collection id or name: `app.OnRecordCreate("orders")`.
+1. **Every handler must call `e.Next()`** or the chain stops.
+2. **Tagged hooks** filter by collection ID or name: `app.OnRecordCreate("orders")`.
 3. **Priority:** lower `hook.Handler.Priority` runs first.
 4. **Bind styles:** `BindFunc(fn)` shorthand, or `Bind(&hook.Handler[T]{Id, Priority, Func})`.
 
 ```go
 app.OnRecordCreate("orders").BindFunc(func(e *core.RecordEvent) error {
-    e.Record.Set("status", "pending")
-    return e.Next()
+	e.Record.Set("status", "pending")
+	return e.Next()
 })
 ```
 
-
-
 ### Lifecycle hooks
 
-
-| Hook                                     | Event                  | When to use                                     |
-| ---------------------------------------- | ---------------------- | ----------------------------------------------- |
-| `OnBootstrap()`                          | `*BootstrapEvent`      | PG import/migrate at startup, post-DB init work |
-| `OnServe()`                              | `*ServeEvent`          | Custom routes, middleware, static files         |
-| `OnTerminate()`                          | `*TerminateEvent`      | Cleanup on shutdown                             |
-| `OnBackupCreate()` / `OnBackupRestore()` | `*BackupEvent`         | Backup operations                               |
-| `OnSettingsReload()`                     | `*SettingsReloadEvent` | After settings are replaced                     |
-
+| Hook | Event | When to use |
+| --- | --- | --- |
+| `OnBootstrap()` / `OnBootstrapClear()` | `*BootstrapEvent` | Post-DB init or teardown work |
+| `OnServe()` | `*ServeEvent` | Custom routes, middleware, static files, UI extensions |
+| `OnTerminate()` | `*TerminateEvent` | Cleanup on shutdown |
+| `OnBackupCreate()` / `OnBackupRestore()` | `*BackupEvent` | Backup / restore hooks |
+| `OnSettingsReload()` | `*SettingsReloadEvent` | After settings are replaced |
 
 `ServeEvent` fields: `App`, `Router`, `Server`, `CertManager`, `Listener`, `InstallerFunc`, `UIExtensions`.
 
 ### Record hooks (preferred over model hooks)
 
+| Hook | Phase |
+| --- | --- |
+| `OnRecordValidate` | Before validation |
+| `OnRecordCreate` / `OnRecordUpdate` / `OnRecordDelete` | Pre-execute |
+| `OnRecordCreateExecute` / `OnRecordUpdateExecute` / `OnRecordDeleteExecute` | At execute time (inside write tx) |
+| `OnRecordAfterCreateSuccess` / `OnRecordAfterUpdateSuccess` / `OnRecordAfterDeleteSuccess` | After commit |
+| `OnRecordAfterCreateError` / `OnRecordAfterUpdateError` / `OnRecordAfterDeleteError` | On error / rollback |
+| `OnRecordEnrich` | Response shaping / computed fields |
 
-| Hook                                                                                       | Phase                              |
-| ------------------------------------------------------------------------------------------ | ---------------------------------- |
-| `OnRecordValidate`                                                                         | Before validation                  |
-| `OnRecordCreate` / `OnRecordUpdate` / `OnRecordDelete`                                     | Pre-execute                        |
-| `OnRecordCreateExecute` / `OnRecordUpdateExecute` / `OnRecordDeleteExecute`                | At execute time                    |
-| `OnRecordAfterCreateSuccess` / `OnRecordAfterUpdateSuccess` / `OnRecordAfterDeleteSuccess` | After commit                       |
-| `OnRecordAfterCreateError` / `OnRecordAfterUpdateError` / `OnRecordAfterDeleteError`       | On error                           |
-| `OnRecordEnrich`                                                                           | Response shaping / computed fields |
+Model-level equivalents exist (`OnModelCreate`, `OnModelValidate`, etc.), but prefer record hooks for record work. Note that registering an untagged `OnModelCreate*` / `OnModelValidate` hook forces `_logs` batches off the fast bulk multi-row `INSERT` path onto per-row inserts so those hooks fire.
 
+### Collection & API request hooks
 
-Model-level equivalents exist (`OnModelCreate`, `OnModelValidate`, etc.) but prefer record hooks for record work.
-
-### Collection hooks
-
-`OnCollectionValidate`, `OnCollectionCreate`, `OnCollectionCreateExecute`, `OnCollectionAfterCreateSuccess`, `OnCollectionAfterCreateError` — same pattern for Update and Delete.
-
-### API request hooks (most-used)
-
-
-| Hook                         | Purpose                     |
-| ---------------------------- | --------------------------- |
-| `OnRecordsListRequest`       | Intercept list API          |
-| `OnRecordViewRequest`        | Intercept view API          |
-| `OnRecordCreateRequest`      | Intercept create API        |
-| `OnRecordUpdateRequest`      | Intercept update API        |
-| `OnRecordDeleteRequest`      | Intercept delete API        |
-| `OnCollectionCreateRequest`  | Intercept collection create |
-| `OnCollectionsImportRequest` | Intercept bulk import       |
-| `OnBatchRequest`             | Intercept batch API         |
-
-
-Auth request hooks: `OnRecordAuthRequest`, `OnRecordAuthWithPasswordRequest`, `OnRecordAuthWithOAuth2Request`, `OnRecordAuthRefreshRequest`, password reset, verification, email change, OTP hooks.
-
-Mail hooks: `OnMailerSend`, `OnMailerRecordPasswordResetSend`, `OnMailerRecordVerificationSend`, etc.
-
-Realtime hooks: `OnRealtimeConnectRequest`, `OnRealtimeMessageSend`, `OnRealtimeSubscribeRequest`.
+- **Collections:** `OnCollectionValidate`, `OnCollectionCreate*`, `OnCollectionUpdate*`, `OnCollectionDelete*`.
+- **CRUD requests:** `OnRecordsListRequest`, `OnRecordViewRequest`, `OnRecordCreateRequest`, `OnRecordUpdateRequest`, `OnRecordDeleteRequest`, `OnCollectionsListRequest`, `OnCollectionViewRequest`, `OnCollectionCreateRequest`, `OnCollectionUpdateRequest`, `OnCollectionDeleteRequest`, `OnCollectionsImportRequest`, `OnBatchRequest`.
+- **Auth requests:** `OnRecordAuthRequest`, `OnRecordAuthWithPasswordRequest`, `OnRecordAuthWithOAuth2Request`, `OnRecordAuthRefreshRequest`, `OnRecordRequestPasswordResetRequest`, `OnRecordConfirmPasswordResetRequest`, `OnRecordRequestVerificationRequest`, `OnRecordConfirmVerificationRequest`, `OnRecordRequestEmailChangeRequest`, `OnRecordConfirmEmailChangeRequest`, `OnRecordRequestOTPRequest`, `OnRecordAuthWithOTPRequest`.
+- **Files / Settings / Mail / Realtime:** `OnFileDownloadRequest`, `OnFileTokenRequest`, `OnSettingsListRequest`, `OnSettingsUpdateRequest`, `OnMailerSend`, `OnMailerRecord*Send`, `OnRealtimeConnectRequest`, `OnRealtimeMessageSend`, `OnRealtimeSubscribeRequest`.
 
 ### Save execution order
 
-```
+```text
 OnRecordCreate → OnRecordValidate → OnRecordCreateExecute → INSERT
 → OnRecordAfterCreateSuccess (fires after transaction commit)
 ```
@@ -257,104 +200,84 @@ Update and delete follow the same pattern with their respective hooks.
 
 ---
 
-
-
 ## Custom Routes and Middleware
 
-Sources: `[apis/base.go](apis/base.go)`, `[apis/middlewares.go](apis/middlewares.go)`, `[core/event_request.go](core/event_request.go)`
+Sources: [apis/base.go](apis/base.go), [apis/middlewares.go](apis/middlewares.go), [core/event_request.go](core/event_request.go)
 
 ### Registering routes
 
 ```go
 app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-    se.Router.GET("/health", func(re *core.RequestEvent) error {
-        return re.String(200, "ok")
-    })
+	se.Router.GET("/health", func(re *core.RequestEvent) error {
+		return re.String(200, "ok")
+	})
 
-    api := se.Router.Group("/api/custom").Bind(apis.RequireAuth("users"))
-    api.POST("/action", handler)
+	api := se.Router.Group("/api/custom").Bind(apis.RequireAuth("users"))
+	api.POST("/action", handler)
 
-    return se.Next()
+	return se.Next()
 })
 ```
 
-Routes registered via `OnServe` on `se.Router` are added to the router created by `apis.NewRouter`, which already has the default middleware stack applied globally.
+Built-in API routes live under `/api` (plus `/files/{storagePath...}` for shared file hosting and `/.well-known/*` for OAuth2/OIDC discovery). Custom routes on `se.Router` do **not** get `/api` automatically.
 
 ### Default middleware stack (global)
 
-Registered in `apis.NewRouter` in order:
+Registered in `apis.NewRouter` (executed in priority order):
 
 1. `activityLogger()`
 2. `panicRecover()`
-3. `rateLimit()`
-4. `loadAuthToken()`
-5. `superuserIPsWhitelist()`
-6. `securityHeaders()`
+3. `loadAuthToken()`
+4. `superuserIPsWhitelist()`
+5. `securityHeaders()`
+6. `rateLimit()`
 7. `BodyLimit(DefaultMaxBodySize)`
-
-Built-in API routes are under the `/api` group. Custom routes on `se.Router` do **not** automatically get the `/api` prefix — add it explicitly if needed.
+8. `rejectUnknownToken()` (runs last at priority `9999`; rejects invalid/expired Bearer tokens with `401`, leaving non-Bearer schemes like `Basic` alone; unbound on sign-in routes)
 
 ### Exported middleware (`apis` package)
 
-
-| Function                                  | Purpose                       |
-| ----------------------------------------- | ----------------------------- |
-| `RequireAuth(collections...)`             | Record JWT required           |
-| `RequireSuperuserAuth()`                  | Superuser only                |
-| `RequireGuestOnly()`                      | Must NOT have auth token      |
-| `RequireSuperuserOrOwnerAuth(param)`      | Superuser or record owner     |
-| `RequireSameCollectionContextAuth(param)` | Auth collection matches route |
-| `BodyLimit(bytes)`                        | Request size cap              |
-| `CORS(config)`                            | CORS headers                  |
-| `Gzip()` / `GzipWithConfig()`             | Compression                   |
-| `SkipSuccessActivityLog()`                | Suppress success logs         |
-| `Static(fsys, indexFallback)`             | Static file serving           |
-| `WrapStdHandler(h)`                       | Bridge std `http.Handler`     |
-| `WrapStdMiddleware(m)`                    | Bridge std middleware         |
-
-
-Per-route middleware:
-
-```go
-route := se.Router.GET("/path/{id}", handler)
-route.Bind(apis.RequireAuth())
-```
-
-
+| Function | Purpose |
+| --- | --- |
+| `RequireAuth(collections...)` | Record JWT required (optionally restricted by collection name) |
+| `RequireSuperuserAuth()` | Superuser only (`_superusers`) |
+| `RequireGuestOnly()` | Must NOT have auth token |
+| `RequireSuperuserOrOwnerAuth(param)` | Superuser or record owner matching path param |
+| `RequireSameCollectionContextAuth(param)` | Auth collection matches route collection param |
+| `BodyLimit(bytes)` | Request size cap |
+| `CORS(config)` | CORS headers |
+| `Gzip()` / `GzipWithConfig()` | Compression |
+| `SkipSuccessActivityLog()` | Suppress success activity logs |
+| `Static(fsys, indexFallback)` | Static file serving |
+| `WrapStdHandler(h)` | Bridge std `http.Handler` |
+| `WrapStdMiddleware(m)` | Bridge std middleware |
 
 ### `core.RequestEvent`
 
-Embeds `router.Event`. Key helpers: `String`, `JSON`, `Stream`, `BindBody`, `Next`, `BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`, `RealIP()`, `RequestInfo()`, `HasSuperuserAuth()`.
+Embeds `router.Event`. Key helpers: `String`, `JSON`, `HTML`, `XML`, `Blob`, `Stream`, `NoContent`, `Redirect`, `BindBody`, `Next`, `BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`, `TooManyRequestsError`, `InternalServerError`, `RealIP()`, `RequestInfo()`, `HasSuperuserAuth()`.
 
 Fields: `App`, `Auth *Record`, `Request`, `Response`.
 
 ---
 
-
-
 ## `core.App` Method Groups
 
-Source: `[core/app.go](core/app.go)` — full godoc lives there. This is a condensed task-oriented reference.
+Source: [core/app.go](core/app.go) — full godoc lives there.
 
-
-| Group           | Key methods                                                                                                                                                                                                 |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Lifecycle       | `Bootstrap()`, `ResetBootstrapState()`, `IsBootstrapped()`, `DataDir()`, `IsDev()`, `Settings()`, `Store()`, `Cron()`, `ReloadSettings()`, `Restart()`                                                      |
-| Collections     | `FindCollectionByNameOrId`, `FindCachedCollectionByNameOrId`, `FindAllCollections`, `CollectionQuery`, `Save`, `ImportCollections`, `SyncRecordTableSchema`, `TruncateCollection`, `IsCollectionNameUnique` |
-| Records         | `FindRecordById`, `FindAllRecords`, `FindRecordsByFilter`, `FindFirstRecordByFilter`, `CountRecords`, `RecordQuery`, `Save`, `Delete`, `ExpandRecord`, `ExpandRecords` (and `core.ExpandRecordsConcurrently`, `core.EvalStaticRule`) |
-| Auth            | `FindAuthRecordByToken`, `FindAuthRecordByEmail`, `CanAccessRecord`                                                                                                                                         |
-| Auth satellites | `FindAllMFAsByRecord`, `FindAllOTPsByRecord`, `FindAllExternalAuthsByRecord`, `FindAllAuthOriginsByRecord`                                                                                                  |
-| DB              | `DB()`, `ConcurrentDB()`, `NonconcurrentDB()` (parallel write pool, up to 32 conns), `AuxDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()` (shares concurrent pool) — wrappers on a `WithContext` copy or in a transaction: call `Unwrap()` before asserting `*dbx.DB` / `*dbx.Tx` |
-| Transactions    | `RunInTransaction(fn)` (parallel PostgreSQL `READ COMMITTED`; use `core.LockForUpdate` for read-modify-write), `AuxRunInTransaction(fn)`, `TxInfo().OnComplete(fn)`                                        |
-| Files / mail    | `NewFilesystem`, `NewFilesystemForCollection`, `NewBackupsFilesystem`, `NewMailClient`                                                                                                                      |
-| Migrations      | `RunSystemMigrations`, `RunAppMigrations`, `RunAllMigrations` — register via `core.AppMigrations`                                                                                                           |
-| Realtime        | `SubscriptionsBroker()`                                                                                                                                                                                     |
-| Context         | `Context()`, `WithContext(ctx)` — shallow copy whose queries, transactions, saves and backups use `ctx`                                                                                                     |
-| Backups         | `CreateBackup(name)`, `RestoreBackup(name)`, `RestoreBackupWithOptions(name, opts)` — use `WithContext(ctx)` to limit them                                                                                  |
-| Unsafe          | `UnsafeWithoutHooks()` — shallow copy without hooks; do not use for normal CRUD                                                                                                                             |
-
-
-For field types, validators, and collection schema details, see upstream [Go overview](https://pocketbase.io/docs/go-overview/) and [collection fields](https://pocketbase.io/docs/collections/).
+| Group | Key methods |
+| --- | --- |
+| Lifecycle | `Bootstrap()`, `ClearBootstrap()`, `IsBootstrapped()`, `DataDir()`, `IsDev()`, `Settings()`, `Store()`, `Cron()`, `ReloadSettings()`, `Restart()` |
+| Collections | `FindCollectionByNameOrId`, `FindCachedCollectionByNameOrId`, `FindAllCollections`, `CollectionQuery`, `Save`, `ImportCollections`, `SyncRecordTableSchema`, `TruncateCollection`, `IsCollectionNameUnique` |
+| Records | `FindRecordById`, `FindRecordsByIds`, `FindAllRecords`, `FindFirstRecordByData`, `FindRecordsByFilter`, `FindFirstRecordByFilter`, `CountRecords`, `RecordQuery`, `Save`, `SaveNoValidate`, `Delete`, `ExpandRecord`, `ExpandRecords` |
+| Auth | `FindAuthRecordByToken`, `FindAuthRecordByEmail`, `CanAccessRecord` |
+| Auth satellites | `FindAllMFAsByRecord`, `FindAllOTPsByRecord`, `FindAllExternalAuthsByRecord`, `FindAllAuthOriginsByRecord` |
+| DB | `DB()`, `ConcurrentDB()`, `NonconcurrentDB()` (parallel write pool, up to 32 conns), `AuxDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()` (shares concurrent pool) — call `.Unwrap()` before asserting `*dbx.DB` / `*dbx.Tx` |
+| Transactions | `RunInTransaction(fn)` (parallel PostgreSQL `READ COMMITTED`; use `core.LockForUpdate` for read-modify-write), `AuxRunInTransaction(fn)`, `TxInfo().OnComplete(fn)` |
+| Files / mail | `NewFilesystem`, `NewFilesystemForCollection`, `NewBackupsFilesystem`, `NewMailClient` |
+| Migrations | `RunSystemMigrations`, `RunAppMigrations`, `RunAllMigrations` — register via `core.AppMigrations` |
+| Realtime | `SubscriptionsBroker()` |
+| Context | `Context()`, `WithContext(ctx)` — shallow copy whose queries, transactions, saves, and backups use `ctx` |
+| Backups | `CreateBackup(name)`, `RestoreBackup(name)`, `RestoreBackupWithOptions(name, opts)` — portable backups (and restore of PocketBase v0.23.0–v0.41.x backups) |
+| Unsafe | `UnsafeWithoutHooks()` — shallow copy without hooks; do not use for normal CRUD |
 
 ### Collection types
 
@@ -367,7 +290,7 @@ core.CollectionTypeView = "view"
 ### Concurrency & Performance Helpers
 
 | Helper | Package | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `core.LockForUpdate` | `core` | Query filter adding `FOR UPDATE` for read-modify-write inside parallel `RunInTransaction` calls (non-view collections only) |
 | `core.ExpandRecordsConcurrently(app, records, expands, fetchFunc)` | `core` | Fetches independent top-level `expand` paths concurrently (up to 4) when `fetchFunc` is safe for concurrent use |
 | `core.EvalStaticRule(collection, rule, requestInfo)` | `core` | Evaluates pure request-only API rules (e.g. `@request.auth.id != ""`) in Go without a database query |
@@ -377,274 +300,148 @@ core.CollectionTypeView = "view"
 
 ---
 
+## PgBase-Specific `*core.BaseApp` APIs
 
-
-## PostgreSQL Fork APIs
-
-Sources: `[core/collection_external.go](core/collection_external.go)`, `[core/collection_import_postgres.go](core/collection_import_postgres.go)`, `[core/collection_migrate_postgres.go](core/collection_migrate_postgres.go)`, `[core/postgres_config.go](core/postgres_config.go)`, `[core/collection_external_options.go](core/collection_external_options.go)`
-
-### Configuration
-
-
-| Env var              | Constant                 | Default          |
-| -------------------- | ------------------------ | ---------------- |
-| `PB_POSTGRES_URL`    | `core.EnvPostgresURL`    | empty = disabled |
-| `PB_POSTGRES_SCHEMA` | `core.EnvPostgresSchema` | `"public"`       |
-
-
-```go
-type PostgresConfig struct {
-    URL           string
-    DefaultSchema string
-}
-
-func LoadPostgresConfigFromEnv() PostgresConfig
-func (c PostgresConfig) Enabled() bool
-```
-
-Loaded automatically during `BaseApp.Bootstrap()` → `initPostgresDB()`.
-
-### Unwrap pattern (required for all PG helpers)
+Unwrap `core.App` to `*core.BaseApp` via `core.AsBaseApp(app)` (works on `*pocketbase.PocketBase`, `*core.BaseApp`, context clones, and transaction apps):
 
 ```go
 ba := core.AsBaseApp(app)
-if ba == nil || !ba.HasPostgres() {
-    return nil
+if ba == nil {
+	return nil
 }
 ```
 
-Works on `*pocketbase.PocketBase`, `*core.BaseApp`, and transaction wrappers via `BaseAppAccessor`.
+### Multi-instance & scope
 
-### `*core.BaseApp` PostgreSQL methods
+Sources: [core/instance.go](core/instance.go), [core/settings_query.go](core/settings_query.go), [core/database_config.go](core/database_config.go)
 
+| Method | Purpose |
+| --- | --- |
+| `InstanceID()` | Returns this instance's ID from `pb_data/db.json` (cached until file changes on disk) |
+| `Instances()` | Lists all instances registered in `_instances` |
+| `InstanceScope()` / `SetInstanceScope(scope)` | Gets or updates this instance's collection visibility (`all`, `allow`, or `deny`) |
+| `CollectionVisible(c)` | Reports whether collection `c` is visible under this instance's scope snapshot |
+| `ConfigureReplicaInstance(fromID, name, url)` | Configures this instance as a replica of `fromID` (shared scope & migration group, own settings copy) |
+| `ConfigureCleanInstance(name, url)` | Configures this instance with an empty allow-scope and its own migration group |
+| `EnableInstanceSettings(fromID)` / `DisableInstanceSettings()` | Switches between per-instance settings and the shared settings row (S3 and backup settings always stay shared) |
 
-| Method                                                 | Use when                                          |
-| ------------------------------------------------------ | ------------------------------------------------- |
-| `HasPostgres()`                                        | Check PG is connected                             |
-| `PostgresConfig()`                                     | Get loaded URL and default schema                 |
-| `PostgresConcurrentDB()` / `PostgresNonconcurrentDB()` | Raw `dbx.Builder` access                          |
-| `IsPostgresBacked(collection)`                         | Check if collection records live in PG            |
-| `ManagesPostgresRecordSchema(collection)`              | PB creates/syncs the PG table                     |
-| `RecordReadDB(c)` / `RecordWriteDB(c)`                 | Custom SQL — **never assume** `app.DB()`          |
-| `RecordTable(c)`                                       | Qualified `"schema"."table"` name                 |
-| `CollectionDialect(c)`                                 | `DialectSQLite` or `DialectPostgres`              |
-| `ImportPostgresTable(config)`                          | Register existing PG table as external collection |
-| `ListPostgresTables(search)`                           | Discover importable tables                        |
-| `GetPostgresTablePreview(schema, table, live)`         | Preview column → field mapping                    |
-| `IntrospectPostgresTable(schema, table)`               | Raw `[]PostgresColumnInfo`                        |
-| `RefreshPostgresTableSchemaByTable(schema, table)`     | Re-sync external collection fields                |
-| `MigrateCollectionToPostgres(collection, config)`      | Move SQLite records to PG                         |
-| `RunInPostgresTransaction(fn)`                         | PG-only transactions                              |
-| `RunSatelliteCascade(fn)`                              | PG tx when satellites are PG-backed               |
+### File storage host & mode
 
+Sources: [core/file_mode.go](core/file_mode.go), [core/file_host.go](core/file_host.go), [core/file_changes.go](core/file_changes.go)
 
+| Method | Purpose |
+| --- | --- |
+| `FileMode()` / `SetFileMode(mode)` | Reads or initializes the immutable storage mode (`local`, `fileServer`, or `s3`) |
+| `FileHost()` / `SetFileHost(host)` | Reads or replaces the single registered file host row in `_fileHosts` (`full`, `bucket`, or `s3`) |
+| `RetryFileDeletes()` | Processes pending durable file deletions from `_fileDeleteQueue` (run periodically by cron) |
 
+Note: `NewFilesystemForCollection` caches the resolved file mode/host for up to 1 second (cleared immediately on local writes), while `FileMode()` and `FileHost()` always read from PostgreSQL.
 
-### Collection PostgreSQL options
+### Cache sync & realtime bus
 
-Embedded in `Collection` via `collectionExternalOptions`:
+Sources: [core/cache_sync.go](core/cache_sync.go), [core/cache_versions.go](core/cache_versions.go), [core/realtime_bus.go](core/realtime_bus.go)
 
+| Symbol / Env | Purpose |
+| --- | --- |
+| `PB_REALTIME_BUS=1` / `BaseAppConfig.RealtimeBus` | Enables cross-instance realtime event delivery via `_realtimeEvents` / `_realtimeBoots` |
+| `PB_REALTIME_AUTH_SWEEP` | Seconds between periodic realtime client auth re-validation sweeps (default `30`, min `5`) |
+| `ba.HoldCollectionCachePublication()` | Defers publishing remote collection cache reloads until the returned release func is called |
+| `ba.RebaselineCacheSync()` | Marks the current collections as in-sync after out-of-band fixture/table replacements |
+| `ba.BumpCacheVersionsForQuery(sql)` | Bumps `_cacheVersions` after raw SQL that modifies `_collections` or `_params` |
+| `apis.RealtimeRemoteDeletesIgnoreEnrichHooks` | Allows remote delete delivery even when `OnRecordEnrich` hooks are registered (set once at startup) |
 
-| Field             | JSON key          | Set when                    | Immutable after save?          |
-| ----------------- | ----------------- | --------------------------- | ------------------------------ |
-| `PostgresRecords` | `postgresRecords` | New PG-managed collection   | Yes                            |
-| `External`        | `external`        | Import existing table       | Yes                            |
-| `PostgresTable`   | `postgresTable`   | Override default table name | Yes                            |
-| `PostgresSchema`  | `postgresSchema`  | Override default schema     | Yes                            |
-| `S3Files`         | `s3Files`         | Per-collection S3 storage   | Preserved if omitted on update |
+### Migration review & portable backups
 
+Sources: [core/migrations_review.go](core/migrations_review.go), [core/backup_portable.go](core/backup_portable.go), [core/backup_restore.go](core/backup_restore.go)
 
-Helper methods: `IsExternal()`, `UsesPostgresRecords()`, `PostgresTableName(app)`, `PostgresSchemaName(app)`, `UsesS3Files(app)`.
+| Method | Purpose |
+| --- | --- |
+| `PendingAppMigrations()` / `PreviewPendingMigrations()` / `ApplyPendingMigrations(ignore)` | Review, preview, and apply pending app migrations on an already-initialized database |
+| `MigrationGroup()` / `SetMigrationGroup(group)` / `UseOwnMigrationGroup()` | Control whether replica instances share migration history |
+| `CreateBackup(name)` / `RestoreBackup(name)` / `RestoreBackupWithOptions(name, opts)` | Create portable PgBase backups or restore PocketBase v0.23.0–v0.41.x backups into PostgreSQL (use `WithContext(ctx)` to set a timeout) |
 
-**Validation rules:**
+### Legacy sidecar compatibility stubs (disabled)
 
-- `external` and `postgresRecords` require `PB_POSTGRES_URL`
-- `postgresRecords` + `external` together is invalid
-- View collections cannot use `postgresRecords`
-- `s3Files: true` requires PG-backed collection + global S3 enabled
+Older versions of this fork supported an optional PostgreSQL sidecar (`PB_POSTGRES_URL`) alongside SQLite. Because PostgreSQL is now the sole database, those helpers remain only as source-compatibility stubs:
 
-
-
-### Workflow 1 — New PG-backed collection
-
-Set `PostgresRecords` **before** first `Save()`. It is immutable after creation.
-
-```go
-ba := core.AsBaseApp(app)
-if ba == nil || !ba.HasPostgres() {
-    return errors.New("postgres not configured")
-}
-
-collection := core.NewCollection(core.CollectionTypeBase, "orders")
-collection.PostgresRecords = true
-collection.Fields.Add(
-    &core.TextField{Name: "name", Required: true},
-)
-if err := ba.Save(collection); err != nil {
-    return err
-}
-```
-
-
-
-### Workflow 2 — Import existing PostgreSQL table
-
-Table must have an `id` column. Sets `external: true`.
-
-```go
-ba := core.AsBaseApp(app)
-
-collection, err := ba.ImportPostgresTable(core.PostgresImportConfig{
-    Schema:         "public",
-    Table:          "products",
-    CollectionName: "products",
-    Type:           core.CollectionTypeBase,
-    DryRun:         false, // true = preview without saving
-})
-```
-
-`PostgresImportConfig` fields:
-
-
-| Field            | Required | Default                         |
-| ---------------- | -------- | ------------------------------- |
-| `Schema`         | No       | `PB_POSTGRES_SCHEMA` / `public` |
-| `Table`          | **Yes**  | —                               |
-| `CollectionName` | No       | table name                      |
-| `Type`           | No       | `CollectionTypeBase`            |
-| `DryRun`         | No       | `false`                         |
-| `S3Files`        | No       | `true` for imports              |
-
-
-PostgreSQL → PgBase field type mapping:
-
-
-| PostgreSQL type                                                                   | PgBase field |
-| --------------------------------------------------------------------------------- | ---------------- |
-| `boolean`, `bool`                                                                 | bool             |
-| `integer`, `bigint`, `smallint`, `numeric`, `double precision`, `real`, `decimal` | number           |
-| `json`, `jsonb`                                                                   | json             |
-| timestamp/date/time variants                                                      | date             |
-| everything else                                                                   | text             |
-
-
-
-
-### Workflow 3 — Migrate SQLite collection to PostgreSQL
-
-Cannot migrate view collections, external collections, or already-PG-backed collections.
-
-```go
-ba := core.AsBaseApp(app)
-
-// Dry run first
-result, err := ba.MigrateCollectionToPostgres("products", core.CollectionPostgresMigrationConfig{
-    DryRun: true,
-})
-// result.MigratedCount shows how many records would be copied
-
-// Run migration
-result, err = ba.MigrateCollectionToPostgres("products", core.CollectionPostgresMigrationConfig{
-    DryRun: false,
-})
-// result: { CollectionId, CollectionName, MigratedCount, DryRun }
-```
-
-`CollectionPostgresMigrationConfig` fields:
-
-
-| Field              | Default         | Notes                                    |
-| ------------------ | --------------- | ---------------------------------------- |
-| `DryRun`           | `false`         | Preview only                             |
-| `DeleteSQLiteData` | `true`          | Drop SQLite record table after success   |
-| `BatchSize`        | `500`           | Records per copy batch                   |
-| `PostgresSchema`   | env default     | Destination schema                       |
-| `PostgresTable`    | collection name | Destination table                        |
-| `S3Files`          | unchanged       | Enable per-collection S3 after migration |
-
-
-Migration steps (internal):
-
-1. Create matching PostgreSQL table
-2. Copy records from SQLite in batches
-3. Set `postgresRecords: true` on collection metadata
-4. Drop old SQLite record table (unless `DeleteSQLiteData: false`)
-
-On failure after partial copy, the partially created PG table is dropped automatically.
+- `HasPostgres()` and `IsPostgresBacked(c)` always return `false` (all records already live in the main PostgreSQL database).
+- `RecordReadDB(c)` / `RecordWriteDB(c)` delegate to `ConcurrentDB()` / `NonconcurrentDB()`; `RunInPostgresTransaction` / `RunSatelliteCascade` delegate to `RunInTransaction`.
+- Do **not** use `PB_POSTGRES_URL`, `PostgresRecords`, `ImportPostgresTable`, or `MigrateCollectionToPostgres` in new code.
 
 ---
-
-
 
 ## Constraints and Common Agent Mistakes
 
-
-| DO                                                                             | DON'T                                                             |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| Use `ba.RecordReadDB(c)` / `RecordWriteDB(c)` for custom SQL on PG collections | Use `app.DB()` for PG record data                                 |
-| Set `PostgresRecords` before first `Save()`                                    | Toggle `postgresRecords` / `external` after creation              |
-| Call `e.Next()` in every hook handler                                          | Return early without `e.Next()` unless intentionally blocking     |
-| Migrate related collections first if they share relation IDs                   | Assume file field blobs move with migration (only filenames copy) |
-| Use normal `OnRecordCreate` / `OnRecordUpdate` hooks                           | Add Postgres-specific hook variants                               |
-| Set `PB_POSTGRES_URL` before `Bootstrap()`                                     | Expect `/api/sql` to query PostgreSQL (SQLite only)               |
-| Use `ba.IsPostgresBacked(c)` before custom SQL                                 | Assume all collections use the same database                      |
-| Back up `pb_data` before production migration                                  | Migrate view or external collections                              |
-
+| DO | DON'T |
+| --- | --- |
+| Configure PostgreSQL via `PB_DB_DSN`, `--dbDSN`, or `pocketbase.Config{DBDSN}` | Set `PB_POSTGRES_URL` or assume a local SQLite database exists |
+| Use `app.DB()`, `app.RecordQuery()`, `app.FindRecordById()`, etc. directly | Branch on `IsPostgresBacked(c)` or write SQLite-specific SQL (`sqlite_master`, `PRAGMA`, `COLLATE NOCASE`) |
+| Pass `core.LockForUpdate` for read-modify-write inside `RunInTransaction` | Assume transactions execute one at a time per process |
+| Call `db.Unwrap()` before type-asserting `*dbx.DB` or `*dbx.Tx` | Type-assert `app.DB().(*dbx.DB)` directly (breaks on `WithContext` and transactions) |
+| Pass `string(...)` for text/JSON parameters in raw SQL | Pass `[]byte` into text/JSON columns under default `QueryExecModeExec` (`pgx` sends `[]byte` as `bytea`) |
+| Call `e.Next()` in every hook handler | Return early without `e.Next()` unless intentionally aborting the chain |
+| Call `ba.BumpCacheVersionsForQuery(sql)` after raw SQL on `_collections` / `_params` | Mutate `_collections` or `_params` with raw SQL without notifying other instances |
+| Pass `t` (`testing.TB`) to `tests.NewTestApp(t)` and set `PB_TEST_DB_DSN` | Call `tests.NewTestApp()` with no arguments or expect DB tests to run without PostgreSQL |
+| Note `/api/sql` executes against PostgreSQL and is disabled on scoped instances | Assume `/api/sql` is SQLite-only or available on scoped instances |
 
 ---
 
+## Testing & Benchmarks
 
-
-## Testing
-
-Source: `[tests/app.go](tests/app.go)`
+Source: [tests/app.go](tests/app.go), [docs/testing.md](docs/testing.md), [apis/perf_bench_test.go](apis/perf_bench_test.go)
 
 ```go
-import "github.com/compdani/pb-postgress/tests"
+import (
+	"testing"
 
-app, err := tests.NewTestApp()
-if err != nil { /* ... */ }
-defer app.Cleanup()
+	"github.com/compdani/pb-postgress/tests"
+)
 
-// app embeds *core.BaseApp; EventCalls tracks which hooks fired
+func TestExample(t *testing.T) {
+	app, err := tests.NewTestApp(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Cleanup()
+
+	// app embeds *core.BaseApp; EventCalls tracks which hooks fired
+}
 ```
 
-- `ok tests.NewTestApp(optTestDataDir...)` — clones default test data into a temp dir
-- `tests.NewTestAppWithConfig(core.BaseAppConfig{...})` — custom config
-- `app.Cleanup()` — resets state and removes temp data dir
-- `app.EventCalls` — map of hook names → invocation count
+- `tests.NewTestApp(tb testing.TB, optTestDataDir ...string)` — allocates a fresh disposable `UTF8` PostgreSQL database on `PB_TEST_DB_DSN`, clones test data into a temp dir, and skips the test if `PB_TEST_DB_DSN` is unset.
+- `tests.NewTestAppWithConfig(tb testing.TB, config core.BaseAppConfig)` — same with custom config.
+- `app.Cleanup()` — shuts down the app, drops the temporary PostgreSQL database, and removes the temp dir.
 
-See upstream [testing guide](https://pocketbase.io/docs/testing) for writing custom application tests.
+Run tests and benchmarks against a disposable PostgreSQL server (whose user has `CREATE DATABASE` permission):
+
+```sh
+PB_TEST_DB_DSN="postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable" \
+  go test -p 3 -parallel 4 ./...
+
+PB_TEST_DB_DSN="postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable" \
+  go test ./apis -run='^$' -bench='^Benchmark(Record|Auth|File|Picker|Inflector)' -benchmem
+```
 
 ---
-
-
 
 ## Plugins (optional)
 
-The `[examples/base/main.go](examples/base/main.go)` registers optional plugins:
+[examples/base/main.go](examples/base/main.go) registers optional plugins:
 
+| Plugin | Package | Purpose |
+| --- | --- | --- |
+| `jsvm` | [plugins/jsvm/](plugins/jsvm/) | JavaScript hooks & migrations (`pb_hooks`, `pb_migrations`) |
+| `migratecmd` | [plugins/migratecmd/](plugins/migratecmd/) | CLI migration scaffolding |
+| `ghupdate` | [plugins/ghupdate/](plugins/ghupdate/) | GitHub self-update |
 
-| Plugin       | Package               | Purpose                                                   |
-| ------------ | --------------------- | --------------------------------------------------------- |
-| `jsvm`       | `plugins/jsvm/`       | JavaScript hooks/migrations (`pb_hooks`, `pb_migrations`) |
-| `migratecmd` | `plugins/migratecmd/` | CLI migration scaffolding                                 |
-| `ghupdate`   | `plugins/ghupdate/`   | GitHub self-update                                        |
-
-
-JavaScript hook API is documented upstream at [Extend with JavaScript](https://pocketbase.io/docs/js-overview/). Not covered here.
+JavaScript hook API is documented upstream at [Extend with JavaScript](https://pocketbase.io/docs/js-overview/).
 
 ---
 
+## Further References
 
-
-## Upstream References
-
-Use these for behavior not specific to this fork:
-
-- [Go overview](https://pocketbase.io/docs/go-overview/) — hooks, routing, extending PocketBase
-- [Collection fields](https://pocketbase.io/docs/collections/) — field types and schema
-- [API rules and filters](https://pocketbase.io/docs/api-rules-and-filters/) — access rules syntax
-- [Testing](https://pocketbase.io/docs/testing) — test patterns
-- [README.md](README.md) — PostgreSQL REST endpoints, deployment, multi-instance setup
-
+- [README.md](README.md) — quick start and project overview
+- [docs/database.md](docs/database.md) — PostgreSQL connection pools, transactions, and query execution modes
+- [DATABASE_MIGRATION.md](DATABASE_MIGRATION.md) — installer, instance scopes, cache sync, realtime bus, and multi-instance details
+- [docs/backups.md](docs/backups.md), [docs/file-storage.md](docs/file-storage.md), [docs/oauth2-server.md](docs/oauth2-server.md), [docs/passkeys.md](docs/passkeys.md), [docs/testing.md](docs/testing.md)
+- Upstream PocketBase docs (for unchanged concepts): [Go overview](https://pocketbase.io/docs/go-overview/), [Collection fields](https://pocketbase.io/docs/collections/), [API rules and filters](https://pocketbase.io/docs/api-rules-and-filters/)
