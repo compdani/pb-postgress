@@ -1,6 +1,6 @@
-## Unreleased (upstream v0.42.x–v0.43.1 backports)
+## v0.42.0
 
-See [docs/backports](docs/backports/README.md) for what was ported from each upstream release and how PgBase differs from upstream ([v0.43.x](docs/backports/v0.43.md), [v0.42.x](docs/backports/v0.42.md)).
+> Upgrading from `v0.41.x` (`v0.41.7` / `v0.41.8`)? See the [API changelog & breaking changes guide (v0.41.8 → v0.42.0)](docs/api-changelog-v0.42.0.md) and [upstream backport notes](docs/backports/README.md) ([v0.43.x](docs/backports/v0.43.md), [v0.42.x](docs/backports/v0.42.md)).
 
 - ⚠️ **Breaking (Go): PgBase now has its own module path, `github.com/compdani/pb-postgress`.** Import it directly instead of using `replace github.com/pocketbase/pocketbase => github.com/compdani/pb-postgress`. Update `go.mod`, every `github.com/pocketbase/pocketbase/...` import (including generated migration files) and any `-X github.com/pocketbase/pocketbase.Version` build flag. New migrations from `migrate create`/automigrate import the new path. Releases up to and including `v0.41.7` keep the old path. See the [v0.43 migration notes](docs/backports/v0.43.md#migrating-code-built-on-pgbase).
 - Added `app.Context()` and `app.WithContext(ctx)` (upstream v0.43.0). `WithContext` returns a shallow copy of the app. Every query, transaction, save, delete, filesystem and backup operation of the copy uses `ctx`, so one timeout or cancellation can cover a whole unit of work:

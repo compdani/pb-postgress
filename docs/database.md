@@ -1,8 +1,8 @@
 # Database
 
-PgBase replaces the embedded SQLite database with a shared **PostgreSQL** server, so several PgBase instances can run against one database. It also adds an OAuth2 server for auth collections and usernameless passkeys. It needs **Go 1.27.3 or later**. SQLite is used only to read `data.db` from imported PocketBase backups.
+PgBase **v0.42.0** replaces the embedded SQLite database with a shared **PostgreSQL** server, so several PgBase instances can run against one database. It also adds an OAuth2 server for auth collections and usernameless passkeys. It needs **Go 1.27.3 or later**. SQLite is used only to read `data.db` from imported PocketBase backups.
 
-Upstream sync: includes the fixes from PocketBase up to **v0.41.1** that fit this fork (log data size limit, thumbnail pixel cap, delayed JSON response headers, mailer fixes, `Event.Extra`), and restores backups made by PocketBase v0.23.0 to v0.41.x.
+Upstream sync: includes the fixes from PocketBase up to **v0.43.1** that fit this fork (app-wide `WithContext`, hidden relation expand protection, strict unknown-token rejection, S3 multipart error checks, log/mailer/cron fixes, `Event.Extra`), and restores backups made by PocketBase v0.23.0 to v0.41.x. See [docs/api-changelog-v0.42.0.md](api-changelog-v0.42.0.md) for breaking changes from `v0.41.8` to `v0.42.0`.
 
 ## Connect a database
 

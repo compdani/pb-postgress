@@ -5,7 +5,7 @@
 Build it from this repository (releases are tags only, with no prebuilt binaries). You need [Go 1.27.3+](https://go.dev/doc/install).
 
 ```sh
-git clone --branch v0.41.1 https://github.com/compdani/pb-postgress.git
+git clone --branch v0.42.0 https://github.com/compdani/pb-postgress.git
 cd pb-postgress
 go build -o pgbase ./examples/base
 ./pgbase serve --dbDSN "postgres://user:pass@localhost:5432/mydb?sslmode=disable"
@@ -23,15 +23,15 @@ your own custom app specific business logic and still have a single portable exe
 PgBase has its own Go module, `github.com/compdani/pb-postgress`. Add it to your app:
 
 ```sh
-go get github.com/compdani/pb-postgress@master
+go get github.com/compdani/pb-postgress@v0.42.0
 go mod tidy
 ```
 
-Use a tag or commit instead of `master` to pin a version. Your app's `go.mod` must also say `go 1.27` or later.
+Use another tag or commit instead of `v0.42.0` to pin a different version. Your app's `go.mod` must also say `go 1.27` or later.
 
 Then set `pocketbase.Config{DBDSN}` or the `PB_DB_DSN` variable. A PostgreSQL database is required.
 
-Releases up to and including `v0.41.7` still use the old module path `github.com/pocketbase/pocketbase`. To use one of those, keep importing that path and add `go mod edit -replace github.com/pocketbase/pocketbase=github.com/compdani/pb-postgress@v0.41.7`.
+Releases up to and including `v0.41.7` still use the old module path `github.com/pocketbase/pocketbase`. To use one of those, keep importing that path and add `go mod edit -replace github.com/pocketbase/pocketbase=github.com/compdani/pb-postgress@v0.41.7`. If you are upgrading from `v0.41.x` (`v0.41.7` / `v0.41.8`) to **`v0.42.0`**, see the [API changelog & breaking changes guide](api-changelog-v0.42.0.md).
 
 If your code uses dbx directly, import it as `ganigeorgiev.com/pocketbase/dbx` (the same module as upstream PocketBase v0.43). The old `github.com/pocketbase/dbx` path is no longer compatible with the `dbx.Builder` values PgBase returns. See the [v0.43 backport notes](backports/v0.43.md#migrating-code-built-on-pgbase) for the other API changes.
 

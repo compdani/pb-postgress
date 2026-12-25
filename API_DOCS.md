@@ -1,9 +1,9 @@
 # API_DOCS — Go Framework Reference for AI Agents
 
-> **Audience:** AI agents and automated tooling building on the **PgBase** fork.
+> **Audience:** AI agents and automated tooling building on **PgBase v0.42.0**.
 >
 > **Scope:** Go framework API — lifecycle, PostgreSQL pools & transactions, hooks, routes, `core.App`, `*core.BaseApp`, multi-instance & performance helpers, and testing.
-> For REST endpoints and deployment guides see [README.md](README.md) and [docs/README.md](docs/README.md). For standard upstream PocketBase concepts see [upstream Go docs](https://pocketbase.io/docs/go-overview/).
+> For breaking changes from `v0.41.8` to `v0.42.0` see [docs/api-changelog-v0.42.0.md](docs/api-changelog-v0.42.0.md). For REST endpoints and deployment guides see [README.md](README.md) and [docs/README.md](docs/README.md). For standard upstream PocketBase concepts see [upstream Go docs](https://pocketbase.io/docs/go-overview/).
 
 ## Identity
 
@@ -16,10 +16,10 @@
 ### Dependency
 
 ```sh
-go get github.com/compdani/pb-postgress@master
+go get github.com/compdani/pb-postgress@v0.42.0
 ```
 
-Requires **Go 1.27.3 or later**. No `replace` directive is needed. (Releases up to `v0.41.7` still declared `github.com/pocketbase/pocketbase` and required a `replace` directive.)
+Requires **Go 1.27.3 or later**. No `replace` directive is needed. (Releases up to `v0.41.7` still declared `github.com/pocketbase/pocketbase` and required a `replace` directive; see [docs/api-changelog-v0.42.0.md](docs/api-changelog-v0.42.0.md) for upgrading from `v0.41.8` to `v0.42.0`.)
 
 ---
 

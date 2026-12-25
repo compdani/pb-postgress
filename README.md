@@ -29,12 +29,12 @@ See the [upstream backport notes](docs/backports/README.md) for the upstream cha
 - usernameless **passkeys** ([docs](docs/passkeys.md))
 - file hosting through a **file server** or S3 ([docs](docs/file-storage.md))
 
-Requires **Go 1.27.3 or later**. Includes the PocketBase fixes up to **v0.41.1** that fit this fork.
+Current release: **v0.42.0** ([API breaking changes from v0.41.8](docs/api-changelog-v0.42.0.md), [full changelog](CHANGELOG.md)). Requires **Go 1.27.3 or later**. Includes the PocketBase fixes up to **v0.43.1** that fit this fork.
 
 ## Quick start
 
 ```sh
-git clone --branch v0.41.1 https://github.com/compdani/pb-postgress.git
+git clone --branch v0.42.0 https://github.com/compdani/pb-postgress.git
 cd pb-postgress
 go build -o pgbase ./examples/base
 ./pgbase serve --dbDSN "postgres://user:pass@localhost:5432/mydb?sslmode=disable"

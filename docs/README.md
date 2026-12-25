@@ -1,5 +1,6 @@
-# Documentation
+# Documentation (PgBase v0.42.0)
 
+- [API changelog & breaking changes (v0.41.8 → v0.42.0)](api-changelog-v0.42.0.md): Go, JSVM, and HTTP breaking changes and migration steps
 - [Getting started](getting-started.md): build, run, use as a Go framework
 - [Database](database.md): PostgreSQL setup and the installer
 - [Backups](backups.md): on-demand backups and restoring PocketBase backups
