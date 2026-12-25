@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,14 +118,7 @@ func NewRecordFieldResolver(
 		r.staticRequestInfo["query"] = r.requestInfo.Query
 		r.staticRequestInfo["headers"] = r.requestInfo.Headers
 		r.staticRequestInfo["body"] = r.requestInfo.Body
-		r.staticRequestInfo["auth"] = nil
-		if r.requestInfo.Auth != nil {
-			authClone := r.requestInfo.Auth.Clone()
-			r.staticRequestInfo["auth"] = authClone.
-				Unhide(authClone.Collection().Fields.FieldNames()...).
-				IgnoreEmailVisibility(true).
-				PublicExport()
-		}
+		// note: "auth" is loaded only when needed (see loadStaticRequestAuth)
 	}
 
 	if ba := asBaseApp(app); ba != nil {
@@ -152,15 +146,72 @@ func (r *RecordFieldResolver) TokenFunctionsMap() map[string]func(
 	return search.PostgresTokenFunctions
 }
 
-func (r *RecordFieldResolver) jsonEach(column string) string {
+// HasUniqueRows implements [search.UniqueRowsResolver].
+func (r *RecordFieldResolver) HasUniqueRows() bool {
+	// the id is a primary key only for the regular collections
+	return !r.baseCollection.IsView() && !r.baseCollection.IsExternal()
+}
+
+// loadStaticRequestAuth exports the auth record fields into staticRequestInfo (if not already).
+func (r *RecordFieldResolver) loadStaticRequestAuth() {
+	if r.requestInfo == nil {
+		return
+	}
+
+	if _, ok := r.staticRequestInfo["auth"]; ok {
+		return
+	}
+
+	r.staticRequestInfo["auth"] = nil
+	if r.requestInfo.Auth != nil {
+		authClone := r.requestInfo.Auth.Clone()
+		r.staticRequestInfo["auth"] = authClone.
+			Unhide(authClone.Collection().Fields.FieldNames()...).
+			IgnoreEmailVisibility(true).
+			PublicExport()
+	}
+}
+
+// hasJSONBColumn reports whether the field column is a native JSONB one in the resolved query.
+func (r *RecordFieldResolver) hasJSONBColumn(collection *Collection, field Field) bool {
+	if !hasJSONBColumn(r.app, collection, field) {
+		return false
+	}
+
+	// The provided collection could be different from the persisted one, for example when
+	// checking the create rule its table is replaced with a CTE that has only text columns.
+	collections, _ := r.app.Store().Get(StoreKeyCachedCollections).([]*Collection)
+	for _, c := range collections {
+		if c == collection {
+			return true
+		}
+		if c.Id == collection.Id {
+			persisted := c.Fields.GetByName(field.GetName())
+			return c.Name == collection.Name && persisted != nil && hasJSONBColumn(r.app, c, persisted)
+		}
+	}
+
+	return false
+}
+
+func (r *RecordFieldResolver) jsonEach(collection *Collection, field Field, column string) string {
+	if r.hasJSONBColumn(collection, field) {
+		return dbutils.JSONBEachPostgres(column)
+	}
 	return dbutils.JSONEachPostgres(column)
 }
 
-func (r *RecordFieldResolver) jsonArrayLength(column string) string {
+func (r *RecordFieldResolver) jsonArrayLength(collection *Collection, field Field, column string) string {
+	if r.hasJSONBColumn(collection, field) {
+		return dbutils.JSONBArrayLengthPostgres(column)
+	}
 	return dbutils.JSONArrayLengthPostgres(column)
 }
 
-func (r *RecordFieldResolver) jsonExtract(column, path string) string {
+func (r *RecordFieldResolver) jsonExtract(collection *Collection, field Field, column, path string) string {
+	if r.hasJSONBColumn(collection, field) {
+		return dbutils.JSONBExtractPostgres(column, path)
+	}
 	return dbutils.JSONExtractPostgres(column, path)
 }
 
@@ -353,6 +404,10 @@ func (r *RecordFieldResolver) resolveStaticRequestField(path ...string) (*search
 
 	path[len(path)-1] = lastProp
 
+	if path[0] == "auth" {
+		r.loadStaticRequestAuth()
+	}
+
 	// extract value
 	resultVal, err := extractNestedVal(r.staticRequestInfo, path...)
 	if err != nil {
@@ -426,6 +481,104 @@ func (r *RecordFieldResolver) resolveStaticRequestField(path ...string) (*search
 		Identifier: "{:" + placeholder + "}",
 		Params:     dbx.Params{placeholder: resultVal},
 	}, nil
+}
+
+// resolveAuthFieldValue resolves a direct @request.auth.* collection field with
+// the already loaded value of the auth record, aka. without joining its table.
+//
+// The result is equivalent to the one with the table column.
+// It returns nil if that cannot be guaranteed and the column has to be used.
+func (r *RecordFieldResolver) resolveAuthFieldValue(collection *Collection, prop string) *search.ResolverResult {
+	// the join is also responsible for applying the collection ListRule
+	if !r.allowHiddenFields {
+		return nil
+	}
+
+	// The auth record could be outdated:
+	// - realtime connections are long-lived and the record could be changed by another instance
+	// - a previous operation from the same transaction (e.g. in a batch request) could have changed it
+	if r.requestInfo.Context == RequestInfoContextRealtime || r.app.IsTransactional() {
+		return nil
+	}
+
+	name, modifier, err := splitModifier(prop)
+	if err != nil || (modifier != "" && modifier != lowerModifier) {
+		return nil
+	}
+
+	field := collection.Fields.GetByName(name)
+	if field == nil || name == FieldNameTokenKey || collection.IsExternal() {
+		return nil
+	}
+
+	auth := r.requestInfo.Auth
+	if auth.IsNew() {
+		return nil
+	}
+
+	value, ok := auth.originalData[name]
+	if !ok {
+		return nil
+	}
+
+	// has changes that are not persisted
+	if current, ok := auth.data.GetOk(name); ok && !reflect.DeepEqual(current, value) {
+		return nil
+	}
+
+	var param, columnType string
+
+	switch field.Type() {
+	case FieldTypeText, FieldTypeEmail, FieldTypeURL, FieldTypeEditor, FieldTypeSelect, FieldTypeRelation, FieldTypeFile:
+		// note: the value of a multiple select, relation or file is a slice
+		if param, ok = value.(string); !ok {
+			return nil
+		}
+		columnType = "TEXT"
+	case FieldTypeDate, FieldTypeAutodate:
+		date, ok := value.(types.DateTime)
+		if !ok {
+			return nil
+		}
+		param = date.String()
+		columnType = "TEXT"
+	case FieldTypeNumber:
+		number, ok := value.(float64)
+		if !ok {
+			return nil
+		}
+		param = strconv.FormatFloat(number, 'f', -1, 64)
+		columnType = "NUMERIC"
+	case FieldTypeBool:
+		boolean, ok := value.(bool)
+		if !ok {
+			return nil
+		}
+		param = strconv.FormatBool(boolean)
+		columnType = "BOOLEAN"
+	default:
+		return nil
+	}
+
+	// safeguard in case the field type was changed after loading the auth record
+	if !strings.HasPrefix(field.ColumnType(r.app), columnType) {
+		return nil
+	}
+
+	placeholder := "f" + security.PseudorandomString(10)
+
+	result := &search.ResolverResult{
+		Identifier:  "CAST({:" + placeholder + "} AS " + columnType + ")",
+		Params:      dbx.Params{placeholder: param},
+		LikeAsText:  likeNeedsTextCast(r.app, field),
+		ColumnValue: true,
+	}
+
+	if modifier == lowerModifier {
+		result.Identifier = "LOWER(" + result.Identifier + ")"
+	}
+
+	return result
 }
 
 func (r *RecordFieldResolver) loadCollection(collectionNameOrId string) (*Collection, error) {

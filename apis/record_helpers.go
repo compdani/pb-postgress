@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -359,7 +360,7 @@ func defaultEnrichRecords(app core.App, requestInfo *core.RequestInfo, records [
 	}
 
 	if len(expands) > 0 {
-		expandErrs := app.ExpandRecords(records, expands, expandFetch(app, requestInfo))
+		expandErrs := core.ExpandRecordsConcurrently(app, records, expands, expandFetch(app, requestInfo))
 		if len(expandErrs) > 0 {
 			errsSlice := make([]error, 0, len(expandErrs))
 			for key, err := range expandErrs {
@@ -373,11 +374,16 @@ func defaultEnrichRecords(app core.App, requestInfo *core.RequestInfo, records [
 }
 
 // expandFetch is the records fetch function that is used to expand related records.
+//
+// The returned function is safe for concurrent use.
 func expandFetch(app core.App, originalRequestInfo *core.RequestInfo) core.ExpandFetchFunc {
 	// shallow clone the provided request info to set an "expand" context
 	requestInfoClone := *originalRequestInfo
 	requestInfoPtr := &requestInfoClone
 	requestInfoPtr.Context = core.RequestInfoContextExpand
+
+	// the enrich hooks of a single request are never executed in parallel
+	var hooksMu sync.Mutex
 
 	return func(relField *core.RelationField, relIds []string) ([]*core.Record, error) {
 		relCollection, err := app.FindCachedCollectionByNameOrId(relField.CollectionId)
@@ -420,6 +426,9 @@ func expandFetch(app core.App, originalRequestInfo *core.RequestInfo) core.Expan
 		if findErr != nil {
 			return nil, findErr
 		}
+
+		hooksMu.Lock()
+		defer hooksMu.Unlock()
 
 		enrichErr := triggerRecordEnrichHooks(app, requestInfoPtr, records, func() error {
 			if err := autoResolveRecordsFlags(app, records, requestInfoPtr); err != nil {

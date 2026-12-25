@@ -3,6 +3,7 @@ package apis
 import (
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -506,8 +507,10 @@ func logRequest(event *core.RequestEvent, err error) {
 		)
 	}
 
-	// don't block on logs write
-	routine.FireAndForget(func() {
+	// note: the logs are only queued here and the logger writes them from a
+	// separate goroutine, so there is no need to spawn an additional one
+	// (the wrapper is to not fail the request in case of a panic)
+	logErr := routine.SafeWrap(func() error {
 		message := method + " "
 
 		if escaped, unescapeErr := url.PathUnescape(requestUri); unescapeErr == nil {
@@ -521,7 +524,12 @@ func logRequest(event *core.RequestEvent, err error) {
 		} else {
 			event.App.Logger().Error(message, attrs...)
 		}
-	})
+
+		return nil
+	})()
+	if logErr != nil {
+		log.Println("Failed to log request:", logErr)
+	}
 }
 
 func cutStr(str string, max int) string {

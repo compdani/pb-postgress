@@ -243,6 +243,15 @@ func (r *runner) processRequestAuthField() (*search.ResolverResult, error) {
 	// ---
 	collection := r.resolver.requestInfo.Auth.Collection()
 
+	if len(r.activeProps) == 3 {
+		// note: fallback to the join below that will also return the load error
+		if c, err := r.resolver.loadCollection(collection.Name); err == nil && c.Id == collection.Id {
+			if result := r.resolver.resolveAuthFieldValue(c, r.activeProps[2]); result != nil {
+				return result, nil
+			}
+		}
+	}
+
 	r.activeCollectionName = collection.Name
 	r.activeTableAlias = joinAlias("__auth" + concatDelimiter + inflector.Columnify(r.activeCollectionName) + r.resolver.joinAliasSuffix)
 
@@ -369,6 +378,9 @@ func (r *runner) processRequestBodyEachModifier(bodyField Field) (*search.Resolv
 		return nil, fmt.Errorf("cannot serialize the data for field %q", r.activeProps[2])
 	}
 
+	// note: must be a string because raw bytes are sent as bytea
+	bodyItemsJSON := string(bodyItemsRaw)
+
 	placeholder := "dataEach" + security.PseudorandomString(8)
 	cleanFieldName := inflector.Columnify(bodyField.GetName())
 	jeTable := r.resolver.jsonEachParameter(placeholder)
@@ -381,7 +393,7 @@ func (r *runner) processRequestBodyEachModifier(bodyField Field) (*search.Resolv
 
 	result := &search.ResolverResult{
 		Identifier: fmt.Sprintf("[[%s.value]]", jeAlias),
-		Params:     dbx.Params{placeholder: bodyItemsRaw},
+		Params:     dbx.Params{placeholder: bodyItemsJSON},
 	}
 
 	if multiValuer.IsMultiple() {
@@ -397,7 +409,7 @@ func (r *runner) processRequestBodyEachModifier(bodyField Field) (*search.Resolv
 			TableName:  jeTable2,
 			TableAlias: jeAlias2,
 		})
-		r.multiMatch.Params[placeholder2] = bodyItemsRaw
+		r.multiMatch.Params[placeholder2] = bodyItemsJSON
 		r.multiMatch.ValueIdentifier = fmt.Sprintf("[[%s.value]]", jeAlias2)
 
 		result.MultiMatchSubQuery = r.multiMatch
@@ -509,11 +521,11 @@ func (r *runner) processActiveProps() (*search.ResolverResult, error) {
 
 			result := &search.ResolverResult{
 				NullFallback: search.NullFallbackDisabled,
-				Identifier:   r.resolver.jsonExtract(r.activeTableAlias+"."+inflector.Columnify(prop), jsonPathStr),
+				Identifier:   r.resolver.jsonExtract(collection, field, r.activeTableAlias+"."+inflector.Columnify(prop), jsonPathStr),
 			}
 
 			if r.withMultiMatch {
-				r.multiMatch.ValueIdentifier = r.resolver.jsonExtract(r.multiMatchActiveTableAlias+"."+inflector.Columnify(prop), jsonPathStr)
+				r.multiMatch.ValueIdentifier = r.resolver.jsonExtract(collection, field, r.multiMatchActiveTableAlias+"."+inflector.Columnify(prop), jsonPathStr)
 				result.MultiMatchSubQuery = r.multiMatch
 			}
 
@@ -602,7 +614,7 @@ func (r *runner) processActiveProps() (*search.ResolverResult, error) {
 						"[[%s.id]] IN (SELECT [[%s.value]] FROM %s {{%s}})",
 						r.activeTableAlias,
 						jeAlias,
-						r.resolver.jsonEach(newTableAlias+"."+cleanBackFieldName),
+						r.resolver.jsonEach(backCollection, backRelField, newTableAlias+"."+cleanBackFieldName),
 						jeAlias,
 					)),
 				)
@@ -648,7 +660,7 @@ func (r *runner) processActiveProps() (*search.ResolverResult, error) {
 							"[[%s.id]] IN (SELECT [[%s.value]] FROM %s {{%s}})",
 							r.multiMatchActiveTableAlias,
 							jeAlias2,
-							r.resolver.jsonEach(newTableAlias2+"."+cleanBackFieldName),
+							r.resolver.jsonEach(backCollection, backRelField, newTableAlias2+"."+cleanBackFieldName),
 							jeAlias2,
 						)),
 					},
@@ -704,7 +716,7 @@ func (r *runner) processActiveProps() (*search.ResolverResult, error) {
 		} else {
 			jeAlias := joinAlias("__je" + concatDelimiter + newTableAlias)
 
-			err := r.resolver.registerJoin(r.resolver.jsonEach(prefixedFieldName), jeAlias, nil)
+			err := r.resolver.registerJoin(r.resolver.jsonEach(collection, relField, prefixedFieldName), jeAlias, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -746,7 +758,7 @@ func (r *runner) processActiveProps() (*search.ResolverResult, error) {
 			r.multiMatch.Joins = append(
 				r.multiMatch.Joins,
 				&search.Join{
-					TableName:  r.resolver.jsonEach(prefixedFieldName2),
+					TableName:  r.resolver.jsonEach(collection, relField, prefixedFieldName2),
 					TableAlias: jeAlias2,
 				},
 				&search.Join{
@@ -792,13 +804,13 @@ func (r *runner) finalizeActivePropsProcessing(collection *Collection, prop stri
 		jePair := r.activeTableAlias + "." + cleanFieldName
 
 		result := &search.ResolverResult{
-			Identifier: r.resolver.jsonArrayLength(jePair),
+			Identifier: r.resolver.jsonArrayLength(collection, field, jePair),
 			LikeAsText: true, // an integer
 		}
 
 		if r.withMultiMatch {
 			jePair2 := r.multiMatchActiveTableAlias + "." + cleanFieldName
-			r.multiMatch.ValueIdentifier = r.resolver.jsonArrayLength(jePair2)
+			r.multiMatch.ValueIdentifier = r.resolver.jsonArrayLength(collection, field, jePair2)
 			result.MultiMatchSubQuery = r.multiMatch
 		}
 
@@ -811,7 +823,7 @@ func (r *runner) finalizeActivePropsProcessing(collection *Collection, prop stri
 		jePair := r.activeTableAlias + "." + cleanFieldName
 		jeAlias := joinAlias("__je" + concatDelimiter + r.activeTableAlias + concatDelimiter + cleanFieldName + r.resolver.joinAliasSuffix)
 
-		err := r.resolver.registerJoin(r.resolver.jsonEach(jePair), jeAlias, nil)
+		err := r.resolver.registerJoin(r.resolver.jsonEach(collection, field, jePair), jeAlias, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -829,7 +841,7 @@ func (r *runner) finalizeActivePropsProcessing(collection *Collection, prop stri
 			jeAlias2 := joinAlias("__je" + concatDelimiter + r.multiMatchActiveTableAlias + concatDelimiter + cleanFieldName + r.resolver.joinAliasSuffix)
 
 			r.multiMatch.Joins = append(r.multiMatch.Joins, &search.Join{
-				TableName:  r.resolver.jsonEach(jePair2),
+				TableName:  r.resolver.jsonEach(collection, field, jePair2),
 				TableAlias: jeAlias2,
 			})
 			r.multiMatch.ValueIdentifier = fmt.Sprintf("[[%s.value]]", jeAlias2)
@@ -868,9 +880,9 @@ func (r *runner) finalizeActivePropsProcessing(collection *Collection, prop stri
 	// (https://github.com/pocketbase/pocketbase/issues/4068)
 	if field.Type() == FieldTypeJSON {
 		result.NullFallback = search.NullFallbackDisabled
-		result.Identifier = r.resolver.jsonExtract(r.activeTableAlias+"."+cleanFieldName, "")
+		result.Identifier = r.resolver.jsonExtract(collection, field, r.activeTableAlias+"."+cleanFieldName, "")
 		if r.withMultiMatch {
-			r.multiMatch.ValueIdentifier = r.resolver.jsonExtract(r.multiMatchActiveTableAlias+"."+cleanFieldName, "")
+			r.multiMatch.ValueIdentifier = r.resolver.jsonExtract(collection, field, r.multiMatchActiveTableAlias+"."+cleanFieldName, "")
 		}
 	}
 

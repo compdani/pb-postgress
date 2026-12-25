@@ -45,7 +45,7 @@ func (app *BaseApp) ReloadSettings() error {
 // reload's hooks read them). The lock is reentrant: a hook that saves settings
 // reloads them again from the same goroutine. A transaction's reload loads
 // uncommitted rows and doesn't take part: it must not hold up (or be held up by)
-// anything while it owns the write connection.
+// anything while it holds the locks of the rows that it changed.
 func (app *BaseApp) reloadSettings(allowInit, skipIfLoaded bool) error {
 	cs := app.cacheSync
 	inTx := app.txInfo != nil

@@ -38,7 +38,11 @@ func (app *BaseApp) SetFileMode(mode string) error {
 		return nil
 	}
 	_, err = app.DB().Insert("_fileConfig", dbx.Params{"id": "current", "mode": mode}).Execute()
-	return err
+	if err != nil {
+		return err
+	}
+	app.onFileStorageChange()
+	return nil
 }
 func TestS3Connection(c S3Config) error {
 	fs, err := filesystem.NewS3(c.Bucket, c.Region, c.Endpoint, c.AccessKey, c.Secret, c.ForcePathStyle)

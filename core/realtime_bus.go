@@ -19,12 +19,14 @@ import (
 //
 // A transaction that writes records buffers a thin event (collection id,
 // record id, action) for each of them and, as its last statements, inserts them
-// into _realtimeEvents, numbered with a per-process sequence. Every process has
-// exactly one write connection, so its transactions run, and commit, one after
-// the other: for each process the sequence is therefore in commit order, and no
-// lock shared with the other instances is needed (a global lock would
-// serialize the commits of the whole cluster). Every other instance polls the
-// events of each live process after its own cursor, reloads the record and
+// into _realtimeEvents, numbered with a per-process sequence. The transactions of
+// a process run in parallel, but a process mutex is held from the numbering until
+// the end of the transaction (only by the ones with events): for each process the
+// sequence is therefore in commit order, and no lock shared with the other
+// instances is needed (a global lock would serialize the commits of the whole
+// cluster). While holding the mutex a transaction only inserts its own events, so
+// it never waits for a lock of a transaction that waits for the mutex. Every other
+// instance polls the events of each live process after its own cursor, reloads the record and
 // broadcasts it to its own clients with its own rules (never before the
 // collections cache has caught up with the database: an event is held back, and
 // retried on the next poll, while a collections change is not published yet). The instance that wrote the record already broadcast it locally and
@@ -225,8 +227,8 @@ func (app *BaseApp) flushRealtimeEvents(tx dbx.Builder, events []realtimeBusEven
 
 // publishRealtimeEvents inserts the events with consecutive numbers of this process.
 //
-// The process has a single write connection, so no other transaction of it can
-// be between its numbering and its commit: the numbers are in commit order.
+// It must be called with cs.realtimeCommit held until the transaction ends, so no other
+// transaction of the process can be between its numbering and its commit.
 func (app *BaseApp) publishRealtimeEvents(tx dbx.Builder, events []realtimeBusEvent, cs *cacheSync) error {
 	const chunkSize = 200
 
@@ -575,7 +577,7 @@ func (s *cacheSync) pruneRealtime() {
 }
 
 // runAuthSweep re-validates the authenticated realtime clients periodically,
-// independently of the bus: it takes neither the events lock nor the write connection.
+// independently of the bus: it takes neither the events lock nor a write connection.
 func (s *cacheSync) runAuthSweep(ctx context.Context) {
 	interval := RealtimeAuthSweepInterval
 	if v := os.Getenv("PB_REALTIME_AUTH_SWEEP"); v != "" {

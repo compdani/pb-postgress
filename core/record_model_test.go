@@ -2295,7 +2295,7 @@ func TestRecordDelete(t *testing.T) {
 	}
 	// ensure that the json rel fields were prefixed
 	joinedQueries := strings.Join(calledQueries, " ")
-	expectedRelManyPart := "SELECT \"demo1\".\"id\" FROM \"demo1\" WHERE EXISTS (SELECT 1 FROM " + dbutils.JSONEachPostgres("demo1.rel_many") + " {{__je__}} WHERE [[__je__.value]]='"
+	expectedRelManyPart := "SELECT \"demo1\".\"id\" FROM \"demo1\" WHERE EXISTS (SELECT 1 FROM " + dbutils.JSONBEachPostgres("demo1.rel_many") + " {{__je__}} WHERE [[__je__.value]]='"
 
 	if !strings.Contains(joinedQueries, expectedRelManyPart) {
 		t.Fatalf("(rec3) Expected the cascade delete to call the query \n%v, got \n%v", expectedRelManyPart, calledQueries)

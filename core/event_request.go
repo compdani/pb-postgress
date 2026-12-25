@@ -3,6 +3,7 @@ package core
 import (
 	"maps"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -112,11 +113,16 @@ func (e *RequestEvent) initRequestInfo() error {
 		infoCtx = RequestInfoContextDefault
 	}
 
+	var query url.Values
+	if e.Request.URL.RawQuery != "" {
+		query = e.Request.URL.Query()
+	}
+
 	info := &RequestInfo{
 		Context: infoCtx,
 		Method:  e.Request.Method,
-		Query:   map[string]string{},
-		Headers: map[string]string{},
+		Query:   make(map[string]string, len(query)),
+		Headers: make(map[string]string, len(e.Request.Header)),
 		Body:    map[string]any{},
 	}
 
@@ -125,7 +131,6 @@ func (e *RequestEvent) initRequestInfo() error {
 	}
 
 	// extract the first value of all query params
-	query := e.Request.URL.Query()
 	for k, v := range query {
 		if len(v) > 0 {
 			info.Query[k] = v[0]
@@ -136,7 +141,7 @@ func (e *RequestEvent) initRequestInfo() error {
 	// ("X-Token" is converted to "x_token")
 	for k, v := range e.Request.Header {
 		if len(v) > 0 {
-			info.Headers[inflector.Snakecase(k)] = v[0]
+			info.Headers[normalizeHeaderName(k)] = v[0]
 		}
 	}
 
@@ -145,6 +150,30 @@ func (e *RequestEvent) initRequestInfo() error {
 	e.cachedRequestInfo = info
 
 	return nil
+}
+
+// commonHeaderNames holds the normalized names of the most common request headers.
+//
+// note: populated only on init
+var commonHeaderNames = map[string]string{}
+
+func init() {
+	for _, name := range []string{
+		"Accept", "Accept-Encoding", "Accept-Language", "Authorization", "Cache-Control",
+		"Connection", "Content-Length", "Content-Type", "Cookie", "Host", "Origin",
+		"Referer", "User-Agent", "X-Forwarded-For", "X-Real-Ip",
+	} {
+		commonHeaderNames[name] = inflector.Snakecase(name)
+	}
+}
+
+// normalizeHeaderName returns the header key used in RequestInfo.Headers.
+func normalizeHeaderName(name string) string {
+	if normalized, ok := commonHeaderNames[name]; ok {
+		return normalized
+	}
+
+	return inflector.Snakecase(name)
 }
 
 // -------------------------------------------------------------------

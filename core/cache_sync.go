@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
+	"math/rand/v2"
 	"reflect"
 	"slices"
 	"strings"
@@ -69,6 +70,13 @@ type cacheSync struct {
 	bootValue   atomic.Value // string: identifies this run in the events it publishes (new on every start)
 	realtimeSeq atomic.Int64
 	gapPending  atomic.Bool
+
+	// serializes the numbering and commit of the transactions with realtime events
+	realtimeCommit sync.Mutex
+
+	// random id of the app in the advisory lock of its collection writes
+	// (see lockCollectionsWrite)
+	collectionsLockKey int32
 
 	// serializes the settings reloads (see reloadSettings)
 	settingsReload reentrantMutex
@@ -261,7 +269,7 @@ type authBaselineEntry struct {
 }
 
 func newCacheSync(app *BaseApp) *cacheSync {
-	s := &cacheSync{app: app, pending: map[string]bool{}}
+	s := &cacheSync{app: app, pending: map[string]bool{}, collectionsLockKey: rand.Int32()}
 	s.bootValue.Store(newRealtimeBoot())
 	return s
 }

@@ -1,6 +1,9 @@
 package core
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -95,4 +98,85 @@ func (app *BaseApp) DeleteOldLogs(createdBefore time.Time) error {
 	_, err := app.auxNonconcurrentDB.Delete((&Log{}).TableName(), expr).Execute()
 
 	return err
+}
+
+// SystemHookIdRealtimeRecordCreate is the id of the realtime OnModelAfterCreateSuccess
+// handler that broadcasts the created records.
+const SystemHookIdRealtimeRecordCreate = "__pbRealtimeRecordCreate__"
+
+// ids of the builtin model hooks that do nothing for non-collection
+// and non-record models, aka. it is safe to not trigger them for the logs
+var logIgnoredHookIds = []string{
+	systemHookIdCollection,
+	systemHookIdCollectionGuard,
+	systemHookIdCollectionScopeJoin,
+	systemHookIdRecord,
+	SystemHookIdRealtimeRecordCreate,
+}
+
+// hasLogCreateHooks reports whether there are custom hooks
+// that have to be triggered for each created Log model.
+func (app *BaseApp) hasLogCreateHooks() bool {
+	tags := []string{LogsTableName}
+
+	return app.OnModelCreate().HasHandlersFor(tags, logIgnoredHookIds...) ||
+		app.OnModelValidate().HasHandlersFor(tags, logIgnoredHookIds...) ||
+		app.OnModelCreateExecute().HasHandlersFor(tags, logIgnoredHookIds...) ||
+		app.OnModelAfterCreateSuccess().HasHandlersFor(tags, logIgnoredHookIds...) ||
+		app.OnModelAfterCreateError().HasHandlersFor(tags, logIgnoredHookIds...)
+}
+
+// logInsertColumns must match the [Log.DBExport] keys.
+var logInsertColumns = []string{"id", "level", "message", "data", "created", "instanceId"}
+
+// logInsertChunk limits the number of logs per INSERT
+// (PostgreSQL allows max 65535 parameters per statement).
+const logInsertChunk = 200
+
+// insertLogs persists the logs with multi-row INSERT statements,
+// aka. no create model hook events will be fired.
+func insertLogs(app App, logs []*Log) error {
+	db := app.AuxNonconcurrentDB()
+
+	columns := make([]string, len(logInsertColumns))
+	for i, c := range logInsertColumns {
+		columns[i] = db.QuoteSimpleColumnName(c)
+	}
+	prefix := fmt.Sprintf("INSERT INTO %s (%s) VALUES ", db.QuoteSimpleTableName(LogsTableName), strings.Join(columns, ", "))
+
+	for chunk := range slices.Chunk(logs, logInsertChunk) {
+		params := make(dbx.Params, len(chunk)*len(logInsertColumns))
+
+		var query strings.Builder
+		query.WriteString(prefix)
+
+		for i, model := range chunk {
+			data, err := model.DBExport(app)
+			if err != nil {
+				return err
+			}
+
+			if i > 0 {
+				query.WriteString(", ")
+			}
+			for j, c := range logInsertColumns {
+				param := fmt.Sprintf("p%d_%d", i, j)
+				params[param] = data[c]
+
+				if j == 0 {
+					query.WriteString("(")
+				} else {
+					query.WriteString(", ")
+				}
+				query.WriteString("{:" + param + "}")
+			}
+			query.WriteString(")")
+		}
+
+		if _, err := db.NewQuery(query.String()).Bind(params).Execute(); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

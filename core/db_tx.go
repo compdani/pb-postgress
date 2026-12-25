@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 )
@@ -11,6 +12,12 @@ import (
 // RunInTransaction wraps fn into a transaction for the regular app database.
 //
 // It is safe to nest RunInTransaction calls as long as you use the callback's txApp.
+//
+// The transactions run in parallel with the default PostgreSQL READ COMMITTED isolation level.
+// If fn changes a record based on its current state (e.g. increments a counter), then lock
+// the record when fetching it in order to not overwrite the changes of other transactions:
+//
+//	record, err := txApp.FindRecordById("example", "RECORD_ID", core.LockForUpdate)
 func (app *BaseApp) RunInTransaction(fn func(txApp App) error) error {
 	return app.runInTransaction(app.NonconcurrentDB(), fn, false)
 }
@@ -31,6 +38,11 @@ func (app *BaseApp) runInTransaction(db dbx.Builder, fn func(txApp App) error, i
 		var txApp *BaseApp
 		var dirtyCaches []string
 		var realtimeGap bool
+
+		// held from the numbering of the realtime events until the transaction
+		// ends, so that they are always committed in order (see realtime_bus.go)
+		unlockRealtimeCommit := func() {}
+		defer func() { unlockRealtimeCommit() }()
 
 		// the transaction can touch collections in many places (imports,
 		// cascades), so the cache sync must not publish a reload while it runs
@@ -57,6 +69,10 @@ func (app *BaseApp) runInTransaction(db dbx.Builder, fn func(txApp App) error, i
 			// the realtime events go last (see realtime_bus.go)
 			if !isForAuxDB {
 				events, overflow := txApp.txInfo.takeRealtimeEvents()
+				if len(events) > 0 {
+					app.cacheSync.realtimeCommit.Lock()
+					unlockRealtimeCommit = sync.OnceFunc(app.cacheSync.realtimeCommit.Unlock)
+				}
 				gap, err := txApp.flushRealtimeEvents(tx, events, overflow)
 				realtimeGap = gap
 				return err
@@ -64,6 +80,7 @@ func (app *BaseApp) runInTransaction(db dbx.Builder, fn func(txApp App) error, i
 
 			return nil
 		})
+		unlockRealtimeCommit()
 
 		// events that could not be published (or were dropped): the other
 		// instances must re-validate their clients
@@ -88,6 +105,44 @@ func (app *BaseApp) runInTransaction(db dbx.Builder, fn func(txApp App) error, i
 	default:
 		return errors.New("failed to start transaction (unknown db type)")
 	}
+}
+
+// LockForUpdate is a query filter that locks the selected rows until the end of
+// the transaction, waiting for the other transactions that already changed them.
+//
+// It must be used only inside a transaction and it is not supported for view collections.
+func LockForUpdate(q *dbx.SelectQuery) error {
+	q.PostFragment("FOR UPDATE")
+	return nil
+}
+
+// collectionsWriteLockClass is the first key of the PostgreSQL advisory locks that
+// serialize the transactions that change collections (the second one is the app).
+const collectionsWriteLockClass int32 = 0x70626363 // "pbcc"
+
+// lockCollectionsWrite waits for the other transactions of the app that change
+// collections and blocks the new ones until the current transaction ends.
+//
+// The schema changes touch many tables (views, scopes, etc.) and reload the shared
+// collections cache from inside of the transaction, so without the lock 2 parallel
+// ones could deadlock or replace the cache with a list that misses the other's change.
+//
+// The other instances of the database are not blocked, because they have their
+// own cache that follows the committed changes (see cache_sync.go).
+//
+// It is a database lock and not a mutex so that PostgreSQL can detect
+// a deadlock with the other locks that the transactions may already hold.
+func lockCollectionsWrite(txApp App) error {
+	ba := asBaseApp(txApp)
+	if ba == nil {
+		return nil
+	}
+
+	_, err := txApp.DB().NewQuery("SELECT pg_advisory_xact_lock(CAST({:class} AS INTEGER), CAST({:app} AS INTEGER))").
+		Bind(dbx.Params{"class": collectionsWriteLockClass, "app": ba.cacheSync.collectionsLockKey}).
+		Execute()
+
+	return err
 }
 
 // createTxApp shallow clones the current app and assigns a new tx state.
@@ -129,6 +184,9 @@ type TxAppInfo struct {
 	mu         sync.Mutex
 	isForAuxDB bool
 
+	// whether the transaction changed the file mode or host (see file_host.go)
+	fileStorageChanged atomic.Bool
+
 	// shared cache versions to bump when the transaction ends (see cache_versions.go)
 	dirtyCaches map[string]struct{}
 
@@ -157,6 +215,19 @@ func (a *TxAppInfo) OnComplete(fn func(txErr error) error) {
 	defer a.mu.Unlock()
 
 	a.afterFuncs = append(a.afterFuncs, fn)
+}
+
+// hasCollectionWrite reports whether a collection was changed as part of the
+// transaction, aka. whether the cached collections may not match its state.
+func (a *TxAppInfo) hasCollectionWrite() bool {
+	if a == nil {
+		return false
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.collectionWriteHeld
 }
 
 // note: can be called only once because TxAppInfo is cleared

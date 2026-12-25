@@ -19,6 +19,7 @@ import (
 	"github.com/compdani/pb-postgress/tools/hook"
 	"github.com/compdani/pb-postgress/tools/inflector"
 	"github.com/compdani/pb-postgress/tools/list"
+	"github.com/compdani/pb-postgress/tools/plainjson"
 	"github.com/compdani/pb-postgress/tools/store"
 	"github.com/compdani/pb-postgress/tools/types"
 	validation "github.com/pocketbase/ozzo-validation/v4"
@@ -42,6 +43,7 @@ type Record struct {
 	customVisibility *store.Store[string, bool]
 	data             *store.Store[string, any]
 	expand           *store.Store[string, any]
+	exportOrder      *sharedExportOrder // optional cache
 
 	BaseModel
 
@@ -467,33 +469,38 @@ func (app *BaseApp) registerRecordHooks() {
 //
 // Note that this method is intended to load and Scan data from a database row result.
 func newRecordFromNullStringMap(collection *Collection, data dbx.NullStringMap) (*Record, error) {
-	record := NewRecord(collection)
+	return newScannedRecord(collection, func(_ int, fieldName string) (string, bool) {
+		nullString := data[fieldName]
+		return nullString.String, nullString.Valid
+	})
+}
 
-	var fieldName string
-	for _, field := range collection.Fields {
-		fieldName = field.GetName()
+// newScannedRecord initializes a single new Record model from a database row.
+//
+// The value function must return the raw column value of the collection field
+// with the specified index and name, or false if it is missing or NULL.
+func newScannedRecord(collection *Collection, value func(i int, fieldName string) (string, bool)) (*Record, error) {
+	record := newBlankRecord(collection)
 
-		nullString, ok := data[fieldName]
+	for i, field := range collection.Fields {
+		fieldName := field.GetName()
 
-		var value any
-		var err error
-
-		if ok && nullString.Valid {
-			value, err = field.PrepareValue(record, nullString.String)
-		} else {
-			value, err = field.PrepareValue(record, nil)
+		var raw any
+		if str, ok := value(i, fieldName); ok {
+			raw = str
 		}
 
+		prepared, err := field.PrepareValue(record, raw)
 		if err != nil {
 			return nil, err
 		}
 
 		// we load only the original data to avoid unnecessary copying the same data into the record.data store
 		// (it is also the reason why we don't invoke PostScan on the record itself)
-		record.originalData[fieldName] = value
+		record.originalData[fieldName] = prepared
 
 		if fieldName == FieldNameId {
-			record.Id = cast.ToString(value)
+			record.Id = cast.ToString(prepared)
 		}
 	}
 
@@ -522,14 +529,29 @@ func newRecordsFromNullStringMaps(collection *Collection, rows []dbx.NullStringM
 
 // -------------------------------------------------------------------
 
+// newBlankRecord initializes a new Record model without any field values.
+func newBlankRecord(collection *Collection) *Record {
+	// The stores are always set, even if most of the records don't need them,
+	// because a lazy initialization will not be safe for concurrent use.
+	// They are allocated at once with the record and their
+	// internal maps are created only on write.
+	r := &struct {
+		record           Record
+		data             store.Store[string, any]
+		customVisibility store.Store[string, bool]
+	}{}
+
+	r.record.collection = collection
+	r.record.data = &r.data
+	r.record.customVisibility = &r.customVisibility
+	r.record.originalData = make(map[string]any, len(collection.Fields))
+
+	return &r.record
+}
+
 // NewRecord initializes a new empty Record model.
 func NewRecord(collection *Collection) *Record {
-	record := &Record{
-		collection:       collection,
-		data:             store.New[string, any](nil),
-		customVisibility: store.New[string, bool](nil),
-		originalData:     make(map[string]any, len(collection.Fields)),
-	}
+	record := newBlankRecord(collection)
 
 	// initialize default field values
 	var fieldName string
@@ -603,9 +625,9 @@ func (m *Record) BaseFilesPath() string {
 // If record was created using NewRecord() the original will be always
 // a blank record (until PostScan() is invoked).
 func (m *Record) Original() *Record {
-	newRecord := NewRecord(m.collection)
+	newRecord := newBlankRecord(m.collection)
 
-	newRecord.originalData = maps.Clone(m.originalData)
+	maps.Copy(newRecord.originalData, m.originalData)
 
 	if newRecord.originalData[FieldNameId] != nil {
 		newRecord.lastSavedPK = cast.ToString(newRecord.originalData[FieldNameId])
@@ -643,11 +665,14 @@ func (m *Record) Clone() *Record {
 	newRecord.exportCustomData = m.exportCustomData
 	newRecord.ignoreEmailVisibility = m.ignoreEmailVisibility
 	newRecord.ignoreUnchangedFields = m.ignoreUnchangedFields
-	newRecord.customVisibility.Reset(m.customVisibility.GetAll())
+	if m.customVisibility.Length() > 0 {
+		newRecord.customVisibility.Reset(m.customVisibility.GetAll())
+	}
 
-	data := m.data.GetAll()
-	for k, v := range data {
-		newRecord.SetRaw(k, v)
+	if m.data.Length() > 0 {
+		for k, v := range m.data.GetAll() {
+			newRecord.SetRaw(k, v)
+		}
 	}
 
 	if m.expand != nil {
@@ -761,10 +786,9 @@ func (m *Record) MergeExpand(expand map[string]any) {
 func (m *Record) FieldsData() map[string]any {
 	result := make(map[string]any, len(m.collection.Fields))
 
-	var fieldName string
+	directGetters := hasOnlyDirectGetters(m.collection.Fields)
 	for _, field := range m.collection.Fields {
-		fieldName = field.GetName()
-		result[fieldName] = m.Get(fieldName)
+		result[field.GetName()] = m.getFieldValue(field, directGetters)
 	}
 
 	return result
@@ -922,6 +946,36 @@ func (m *Record) Get(key string) any {
 
 		return m.GetRaw(key)
 	}
+}
+
+// hasOnlyDirectGetters reports whether the custom getters of the provided
+// fields never match the name of another field (see [fieldGetterOf]).
+func hasOnlyDirectGetters(fields FieldsList) bool {
+	for _, field := range fields {
+		if fieldGetterOf(field) == fieldGetterCustom {
+			return false
+		}
+	}
+
+	return true
+}
+
+// getFieldValue is the same as m.Get(field.GetName()) but it checks only the
+// getter of the specified field if directGetters is set (see hasOnlyDirectGetters).
+func (m *Record) getFieldValue(field Field, directGetters bool) any {
+	fieldName := field.GetName()
+
+	if !directGetters || fieldName == FieldNameExpand {
+		return m.Get(fieldName)
+	}
+
+	if gm, ok := field.(GetterFinder); ok {
+		if getter := gm.FindGetter(fieldName); getter != nil {
+			return getter(m)
+		}
+	}
+
+	return m.GetRaw(fieldName)
 }
 
 // Load bulk loads the provided data into the current Record model.
@@ -1252,60 +1306,30 @@ func (record *Record) Unhide(fieldNames ...string) *Record {
 func (record *Record) PublicExport() map[string]any {
 	export := make(map[string]any, len(record.collection.Fields)+3)
 
-	var isVisible, hasCustomVisibility bool
-
-	customVisibility := record.customVisibility.GetAll()
+	visibility := record.publicVisibility()
 
 	// export schema fields
-	var fieldName string
-	for _, f := range record.collection.Fields {
-		fieldName = f.GetName()
-
-		isVisible, hasCustomVisibility = customVisibility[fieldName]
-		if !hasCustomVisibility {
-			isVisible = !f.GetHidden()
-		}
-
-		if !isVisible {
-			continue
-		}
-
-		export[fieldName] = record.Get(fieldName)
-	}
+	record.loadPublicFields(&visibility, publicFields{byName: export})
 
 	// export custom fields
 	if record.exportCustomData {
 		for k, v := range record.CustomData() {
-			isVisible, hasCustomVisibility = customVisibility[k]
-			if !hasCustomVisibility || isVisible {
+			if visibility.isExtraVisible(k) && (!visibility.isAuth || !visibility.isAlwaysHidden(k)) {
 				export[k] = v
 			}
 		}
 	}
 
-	if record.Collection().IsAuth() {
-		// always hide the password and tokenKey fields
-		delete(export, FieldNamePassword)
-		delete(export, FieldNameTokenKey)
-
-		if !record.ignoreEmailVisibility && !record.GetBool(FieldNameEmailVisibility) {
-			delete(export, FieldNameEmail)
-		}
-	}
-
 	// add helper collection reference fields
-	isVisible, hasCustomVisibility = customVisibility[FieldNameCollectionId]
-	if !hasCustomVisibility || isVisible {
+	if visibility.isExtraVisible(FieldNameCollectionId) {
 		export[FieldNameCollectionId] = record.collection.Id
 	}
-	isVisible, hasCustomVisibility = customVisibility[FieldNameCollectionName]
-	if !hasCustomVisibility || isVisible {
+	if visibility.isExtraVisible(FieldNameCollectionName) {
 		export[FieldNameCollectionName] = record.collection.Name
 	}
 
 	// add expand (if non-nil)
-	isVisible, hasCustomVisibility = customVisibility[FieldNameExpand]
-	if (!hasCustomVisibility || isVisible) && record.expand != nil {
+	if record.expand != nil && visibility.isExtraVisible(FieldNameExpand) {
 		export[FieldNameExpand] = record.expand.GetAll()
 	}
 
@@ -1316,7 +1340,7 @@ func (record *Record) PublicExport() map[string]any {
 //
 // Only the data exported by `PublicExport()` will be serialized.
 func (m Record) MarshalJSON() ([]byte, error) {
-	return json.Marshal(m.PublicExport())
+	return plainjson.Append(nil, &m)
 }
 
 // UnmarshalJSON implements the [json.Unmarshaler] interface.
@@ -1368,6 +1392,13 @@ func (m *Record) ReplaceModifiers(data map[string]any) map[string]any {
 	})
 
 	for _, k := range sortedDataKeys {
+		// password fields don't have modifiers and their setter performs an
+		// expensive hashing that is not needed for resolving the plain value
+		if _, ok := recordCopy.Collection().Fields.GetByName(k).(*PasswordField); ok {
+			dataCopy[k] = cast.ToString(data[k])
+			continue
+		}
+
 		field := recordCopy.SetIfFieldExists(k, data[k])
 		if field != nil {
 			// delete the original key in case it is with a modifer (ex. "items+")
@@ -1404,10 +1435,26 @@ func (m *Record) callFieldInterceptors(
 func onRecordValidate(e *RecordEvent) error {
 	errs := validation.Errors{}
 
+	var relations []*relationCheck
+
 	for _, f := range e.Record.Collection().Fields {
-		if err := f.ValidateValue(e.App, e.Record); err != nil {
+		var err error
+		if rel, ok := f.(*RelationField); ok {
+			// same as rel.ValidateValue but the ids are checked all at once below
+			var check *relationCheck
+			if check, err = rel.prepareCheck(e.App, e.Record); check != nil {
+				relations = append(relations, check)
+			}
+		} else {
+			err = f.ValidateValue(e.App, e.Record)
+		}
+		if err != nil {
 			errs[f.GetName()] = err
 		}
+	}
+
+	for name, err := range runRelationChecks(e.App, relations) {
+		errs[name] = err
 	}
 
 	if len(errs) > 0 {
@@ -1434,30 +1481,20 @@ func onRecordSaveExecute(e *RecordEvent) error {
 					lastSavedRecord.Email() != e.Record.Email()) {
 				e.Record.RefreshTokenKey()
 			}
-		}
-
-		// loosely cross-check that the auth record id is unique across all auth collections
-		// to minimize impact of mistakes in API rules when multiple auth collections are used
-		authCollections, err := e.App.FindAllCollections(CollectionTypeAuth)
-		if err != nil {
-			return fmt.Errorf("unable to fetch the auth collections for cross-id unique check: %w", err)
-		}
-		for _, collection := range authCollections {
-			if e.Record.Collection().Id == collection.Id {
-				continue // skip current collection (the primary key constraint checks this collection)
-			}
-			record, _ := e.App.FindRecordById(collection, e.Record.Id)
-			if record != nil {
-				return validation.Errors{
-					FieldNameId: validation.NewError("validation_invalid_auth_id", "Invalid or duplicated auth record id."),
-				}
-			}
+		} else if err := checkAuthRecordIdUniqueness(e.App, e.Record); err != nil {
+			// note: checked only on create because the primary key cannot be changed on update
+			return err
 		}
 	}
 
 	originalApp := e.App
 	err := e.App.RunInTransaction(func(tx App) error {
 		e.App = tx
+
+		if !collectionHasFileFields(e.Record.Collection()) {
+			return e.Next()
+		}
+
 		var old *Record
 		if !e.Record.IsNew() {
 			var err error
@@ -1482,6 +1519,50 @@ func onRecordSaveExecute(e *RecordEvent) error {
 		e.Record.Collection().Name,
 		e.Record.Collection().Fields.FieldNames(),
 	)
+}
+
+// checkAuthRecordIdUniqueness loosely cross-checks that the auth record id is unique across all auth
+// collections to minimize impact of mistakes in API rules when multiple auth collections are used.
+func checkAuthRecordIdUniqueness(app App, record *Record) error {
+	authCollections, err := authCollectionsForIdCheck(app)
+	if err != nil {
+		return fmt.Errorf("unable to fetch the auth collections for cross-id unique check: %w", err)
+	}
+
+	for _, collection := range authCollections {
+		if record.Collection().Id == collection.Id {
+			continue // skip current collection (the primary key constraint checks this collection)
+		}
+
+		existing, _ := app.FindRecordById(collection, record.Id)
+		if existing != nil {
+			return validation.Errors{
+				FieldNameId: validation.NewError("validation_invalid_auth_id", "Invalid or duplicated auth record id."),
+			}
+		}
+	}
+
+	return nil
+}
+
+// authCollectionsForIdCheck returns the auth collections from the app cache,
+// falling back to the database if the cache is not initialized yet or
+// it is possibly outdated because of uncommitted collection changes
+// (querying a renamed or deleted table will abort the PostgreSQL transaction).
+func authCollectionsForIdCheck(app App) ([]*Collection, error) {
+	cached, _ := app.Store().Get(StoreKeyCachedCollections).([]*Collection)
+	if cached == nil || app.TxInfo().hasCollectionWrite() {
+		return app.FindAllCollections(CollectionTypeAuth)
+	}
+
+	result := make([]*Collection, 0, len(cached))
+	for _, c := range cached {
+		if c.IsAuth() {
+			result = append(result, c)
+		}
+	}
+
+	return result, nil
 }
 
 func onRecordDeleteExecute(e *RecordEvent) error {
@@ -1550,7 +1631,7 @@ func cascadeRecordDelete(app App, mainRecord *Record, refs map[*Collection][]Fie
 			} else {
 				query.AndWhere(dbx.Exists(dbx.NewExp(fmt.Sprintf(
 					`SELECT 1 FROM %s {{__je__}} WHERE [[__je__.value]]={:jevalue}`,
-					appJSONEach(app, prefixedFieldName),
+					fieldJSONEach(app, refCollection, field, prefixedFieldName),
 				), dbx.Params{
 					"jevalue": mainRecord.Id,
 				})))
@@ -1603,7 +1684,9 @@ func deleteRefRecords(app App, mainRecord *Record, refCollection *Collection, re
 	}
 
 	for _, refId := range refIds {
-		refRecord, err := app.FindRecordById(refCollection, refId)
+		// note: locked because another transaction could be unsetting a different
+		// id from the same multiple relation field
+		refRecord, err := app.FindRecordById(refCollection, refId, LockForUpdate)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				continue // already deleted

@@ -45,6 +45,26 @@ func appJSONEach(app App, column string) string {
 	return dbutils.JSONEachPostgres(column)
 }
 
+// hasJSONBColumn reports whether the column of the field is known to be a native JSONB one.
+//
+// It is always false for view collections because the type of their
+// columns depends on the view query, and for the external tables.
+func hasJSONBColumn(app App, collection *Collection, field Field) bool {
+	return collection != nil &&
+		!collection.IsView() &&
+		!collection.IsExternal() &&
+		strings.HasPrefix(field.ColumnType(app), "JSONB")
+}
+
+// fieldJSONEach returns a set returning expression for the items of a multi-value field.
+// column is the (prefixed) name of the field column.
+func fieldJSONEach(app App, collection *Collection, field Field, column string) string {
+	if hasJSONBColumn(app, collection, field) {
+		return dbutils.JSONBEachPostgres(column)
+	}
+	return appJSONEach(app, column)
+}
+
 func normalizeSingleVsMultipleFieldChanges(app App, current, old *Collection) error {
 	if old == nil {
 		return nil

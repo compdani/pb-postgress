@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/jackc/pgx/v5"
@@ -50,12 +51,25 @@ func ConnectDatabase(driver, dsn string) (*dbx.DB, error) {
 	// Server-side cached statements break "SELECT table.*" queries
 	// after a column is dropped or added ("cached plan must not
 	// change result type"), and collection schema changes do that
-	// by design. Describe each query on execution instead of caching,
-	// unless the DSN explicitly sets the mode.
+	// by design. Execute each query uncached and in a single round trip
+	// (the parameter types are inferred by the server and the values are
+	// text encoded based on their Go type), unless the DSN explicitly sets
+	// the mode.
+	//
+	// The only exception are some of the frequently executed record queries
+	// for which a stale statement can be handled (see statementCachePolicy).
+	connector := stdlib.GetConnector(*cfg)
 	if !strings.Contains(dsn, "default_query_exec_mode") {
-		cfg.DefaultQueryExecMode = pgx.QueryExecModeDescribeExec
+		cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
+		if !strings.Contains(dsn, "statement_cache_capacity") {
+			cfg.StatementCacheCapacity = statementCacheCapacity
+		}
+		connector = stdlib.GetConnector(*cfg)
+		if cfg.StatementCacheCapacity > 0 {
+			connector = &statementCacheConnector{connector, newStatementCachePolicy()}
+		}
 	}
-	db := dbx.NewFromDB(stdlib.OpenDB(*cfg), "pgx")
+	db := dbx.NewFromDB(sql.OpenDB(connector), "pgx")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := db.DB().PingContext(ctx); err != nil {

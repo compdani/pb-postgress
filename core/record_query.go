@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -56,8 +57,32 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 		cancelFunc(collectionErr)
 	}
 
-	return query.WithBuildHook(func(q *dbx.Query) {
-		q.WithExecHook(execLockRetry(app, defaultMaxLockRetries)).
+	return query.WithBuildHook(app.recordQueryBuildHook(collection, false))
+}
+
+// recordQueryBuildHook returns a query build hook that applies the default exec
+// options and that allows scanning the query rows into Record models.
+//
+// fixedPlan must be set only if the collection record is searched by its id
+// (see [recordRows]).
+func (app *BaseApp) recordQueryBuildHook(collection *Collection, fixedPlan bool) dbx.BuildHookFunc {
+	retry := execLockRetry(app, defaultMaxLockRetries)
+
+	exportOrder := func() *sharedExportOrder {
+		return app.collectionsIndex.exportOrder(collection)
+	}
+
+	return func(q *dbx.Query) {
+		rr := &recordRows{
+			fixedPlan: fixedPlan,
+			noCache:   collection == nil || collection.IsView() || collection.IsExternal(),
+		}
+
+		q.WithExecHook(func(q *dbx.Query, op func() error) error {
+			return retry(q, func() error {
+				return rr.attachTo(q, op)
+			})
+		}).
 			WithOneHook(func(q *dbx.Query, a any, op func(b any) error) error {
 				if a == nil {
 					return op(a)
@@ -65,7 +90,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 
 				switch v := a.(type) {
 				case *Record:
-					record, err := resolveRecordOneHook(collection, op)
+					record, err := scanOneRecord(collection, exportOrder(), rr.rows, op)
 					if err != nil {
 						return err
 					}
@@ -74,7 +99,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 
 					return nil
 				case RecordProxy:
-					record, err := resolveRecordOneHook(collection, op)
+					record, err := scanOneRecord(collection, exportOrder(), rr.rows, op)
 					if err != nil {
 						return err
 					}
@@ -92,7 +117,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 
 				switch v := sliceA.(type) {
 				case *[]*Record:
-					records, err := resolveRecordAllHook(collection, op)
+					records, err := scanAllRecords(collection, exportOrder(), rr.rows, op)
 					if err != nil {
 						return err
 					}
@@ -101,7 +126,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 
 					return nil
 				case *[]Record:
-					records, err := resolveRecordAllHook(collection, op)
+					records, err := scanAllRecords(collection, exportOrder(), rr.rows, op)
 					if err != nil {
 						return err
 					}
@@ -138,7 +163,7 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 						return op(sliceA)
 					}
 
-					records, err := resolveRecordAllHook(collection, op)
+					records, err := scanAllRecords(collection, exportOrder(), rr.rows, op)
 					if err != nil {
 						return err
 					}
@@ -173,23 +198,150 @@ func (app *BaseApp) RecordQuery(collectionModelOrIdentifier any) *dbx.SelectQuer
 					return nil
 				}
 			})
+	}
+}
+
+// scanOneRecord loads a single Record from the first row and closes the rows.
+//
+// It fallbacks to op if there are no rows (e.g. with a custom db builder).
+func scanOneRecord(collection *Collection, order *sharedExportOrder, rows *sql.Rows, op func(dst any) error) (*Record, error) {
+	if rows == nil {
+		data := dbx.NullStringMap{}
+		if err := op(&data); err != nil {
+			return nil, err
+		}
+		return newRecordFromNullStringMap(collection, data)
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, sql.ErrNoRows
+	}
+
+	scanner, err := newRecordScanner(collection, order, rows)
+	if err != nil {
+		return nil, err
+	}
+
+	record, err := scanner.scan()
+	if err != nil {
+		return nil, err
+	}
+
+	return record, rows.Close()
+}
+
+// scanAllRecords loads a Record from each row and closes the rows.
+//
+// It fallbacks to op if there are no rows (e.g. with a custom db builder).
+func scanAllRecords(collection *Collection, order *sharedExportOrder, rows *sql.Rows, op func(dst any) error) ([]*Record, error) {
+	if rows == nil {
+		data := []dbx.NullStringMap{}
+		if err := op(&data); err != nil {
+			return nil, err
+		}
+		return newRecordsFromNullStringMaps(collection, data)
+	}
+	defer rows.Close()
+
+	records := []*Record{}
+
+	scanner, err := newRecordScanner(collection, order, rows)
+	if err != nil {
+		return nil, err
+	}
+
+	for rows.Next() {
+		record, err := scanner.scan()
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return records, rows.Close()
+}
+
+// recordScanner creates Record models from the rows of a single query.
+type recordScanner struct {
+	collection *Collection
+	rows       *sql.Rows
+	values     []sql.NullString // reused between the rows
+	dest       []any            // pointers to values
+	columns    []int            // the column index of each collection field, or -1
+
+	exportOrder *sharedExportOrder // shared between all scanned records
+}
+
+func newRecordScanner(collection *Collection, order *sharedExportOrder, rows *sql.Rows) (*recordScanner, error) {
+	names, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+
+	s := &recordScanner{
+		collection: collection,
+		rows:       rows,
+		values:     make([]sql.NullString, len(names)),
+		dest:       make([]any, len(names)),
+		columns:    make([]int, len(collection.Fields)),
+
+		exportOrder: order,
+	}
+
+	for i := range s.values {
+		s.dest[i] = &s.values[i]
+	}
+
+	for i, field := range collection.Fields {
+		s.columns[i] = -1
+
+		fieldName := field.GetName()
+
+		// usually the columns are in the same order as the fields
+		if i < len(names) && names[i] == fieldName && !slices.Contains(names[i+1:], fieldName) {
+			s.columns[i] = i
+			continue
+		}
+
+		// in case of a duplicated column name the last one has priority
+		for j := len(names) - 1; j >= 0; j-- {
+			if names[j] == fieldName {
+				s.columns[i] = j
+				break
+			}
+		}
+	}
+
+	return s, nil
+}
+
+func (s *recordScanner) scan() (*Record, error) {
+	if err := s.rows.Scan(s.dest...); err != nil {
+		return nil, err
+	}
+
+	record, err := newScannedRecord(s.collection, func(i int, _ string) (string, bool) {
+		if s.columns[i] < 0 {
+			return "", false
+		}
+		v := &s.values[s.columns[i]]
+		return v.String, v.Valid
 	})
-}
-
-func resolveRecordOneHook(collection *Collection, op func(dst any) error) (*Record, error) {
-	data := dbx.NullStringMap{}
-	if err := op(&data); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	return newRecordFromNullStringMap(collection, data)
-}
 
-func resolveRecordAllHook(collection *Collection, op func(dst any) error) ([]*Record, error) {
-	data := []dbx.NullStringMap{}
-	if err := op(&data); err != nil {
-		return nil, err
-	}
-	return newRecordsFromNullStringMaps(collection, data)
+	record.exportOrder = s.exportOrder
+
+	return record, nil
 }
 
 // dereference returns the underlying value v points to.
@@ -232,7 +384,22 @@ func (app *BaseApp) FindRecordById(
 
 	record := &Record{}
 
+	// skip the select builder for the most common case
+	if !collection.IsExternal() && !app.IsPostgresBacked(collection) && !slices.ContainsFunc(optFilters, isNonNilFilter) {
+		// (the same SQL as the one from the builder below)
+		table := "{{" + collection.Name + "}}"
+		query := app.ConcurrentDB().
+			NewQuery("SELECT " + table + ".* FROM " + table + " WHERE " + table + ".[[id]]={:id} LIMIT 1").
+			Bind(dbx.Params{"id": recordId})
+		app.recordQueryBuildHook(collection, true)(query)
+		if err := query.One(record); err != nil {
+			return nil, err
+		}
+		return record, nil
+	}
+
 	query := app.RecordQuery(collection).
+		WithBuildHook(app.recordQueryBuildHook(collection, true)).
 		AndWhere(dbx.HashExp{collection.Name + ".id": recordId})
 
 	// apply filter funcs (if any)
@@ -253,6 +420,10 @@ func (app *BaseApp) FindRecordById(
 	return record, nil
 }
 
+func isNonNilFilter(filter func(q *dbx.SelectQuery) error) bool {
+	return filter != nil
+}
+
 // FindRecordsByIds finds all records by the specified ids.
 // If no records are found, returns an empty slice.
 func (app *BaseApp) FindRecordsByIds(
@@ -265,11 +436,18 @@ func (app *BaseApp) FindRecordsByIds(
 		return nil, err
 	}
 
-	query := app.RecordQuery(collection).
-		AndWhere(dbx.In(
-			collection.Name+".id",
-			list.ToInterfaceSlice(recordIds)...,
+	query := app.RecordQuery(collection)
+	if collection.IsExternal() {
+		// the id column could be of any type
+		query.AndWhere(dbx.In(collection.Name+".id", list.ToInterfaceSlice(recordIds)...))
+	} else {
+		// use a single parameter so that the query is always the same no matter of the number of ids
+		param := "ids" + security.PseudorandomString(6)
+		query.AndWhere(dbx.NewExp(
+			"[["+collection.Name+".id]] = ANY(CAST({:"+param+"} AS TEXT[]))",
+			dbx.Params{param: textArrayLiteral(recordIds)},
 		))
+	}
 
 	for _, filter := range optFilters {
 		if filter == nil {
@@ -282,12 +460,40 @@ func (app *BaseApp) FindRecordsByIds(
 
 	records := make([]*Record, 0, len(recordIds))
 
+	// note: checked after the filters because they could return an error
+	if len(recordIds) == 0 {
+		return records, nil
+	}
+
 	err = query.All(&records)
 	if err != nil {
 		return nil, err
 	}
 
 	return records, nil
+}
+
+var textArrayEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
+// textArrayLiteral returns the PostgreSQL array literal of the provided values.
+//
+// It is used instead of binding directly the slice because its
+// encoding depends on the driver and the query execution mode.
+func textArrayLiteral(values []string) string {
+	var sb strings.Builder
+
+	sb.WriteByte('{')
+	for i, v := range values {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		sb.WriteByte('"')
+		_, _ = textArrayEscaper.WriteString(&sb, v)
+		sb.WriteByte('"')
+	}
+	sb.WriteByte('}')
+
+	return sb.String()
 }
 
 // FindAllRecords finds all records matching specified db expressions.
@@ -497,10 +703,11 @@ func (app *BaseApp) FindAuthRecordByToken(token string, validTypes ...string) (*
 		return nil, errors.New("missing token")
 	}
 
-	unverifiedClaims, err := security.ParseUnverifiedJWT(token)
+	unverifiedToken, err := security.DecodeJWT(token)
 	if err != nil {
 		return nil, err
 	}
+	unverifiedClaims := unverifiedToken.UnverifiedClaims()
 
 	// check required claims
 	id, _ := unverifiedClaims[TokenClaimId].(string)
@@ -543,8 +750,7 @@ func (app *BaseApp) FindAuthRecordByToken(token string, validTypes ...string) (*
 	secret := record.TokenKey() + baseTokenKey
 
 	// verify token signature
-	_, err = security.ParseJWT(token, secret)
-	if err != nil {
+	if err := unverifiedToken.Verify(secret); err != nil {
 		return nil, err
 	}
 
@@ -623,6 +829,13 @@ func (app *BaseApp) CanAccessRecord(record *Record, requestInfo *RequestInfo, ac
 		return true, nil
 	}
 
+	// note: even if the rule is satisfied, the query below is still
+	// needed because it also checks that the record exists
+	allowed, isStatic := EvalStaticRule(record.Collection(), *accessRule, requestInfo)
+	if isStatic && !allowed {
+		return false, nil
+	}
+
 	var exists int
 
 	query := app.RecordQuery(record.Collection()).
@@ -630,18 +843,22 @@ func (app *BaseApp) CanAccessRecord(record *Record, requestInfo *RequestInfo, ac
 		AndWhere(dbx.HashExp{record.Collection().Name + ".id": record.Id})
 
 	// parse and apply the access rule filter
-	resolver := NewRecordFieldResolver(app, record.Collection(), requestInfo, true)
-	expr, err := search.FilterData(*accessRule).BuildExpr(resolver)
-	if err != nil {
-		return false, err
+	if !isStatic {
+		resolver := NewRecordFieldResolver(app, record.Collection(), requestInfo, true)
+		expr, err := search.FilterData(*accessRule).BuildExpr(resolver)
+		if err != nil {
+			return false, err
+		}
+
+		err = resolver.UpdateQuery(query)
+		if err != nil {
+			return false, err
+		}
+
+		query.AndWhere(expr)
 	}
 
-	err = resolver.UpdateQuery(query)
-	if err != nil {
-		return false, err
-	}
-
-	err = query.AndWhere(expr).Limit(1).Row(&exists)
+	err := query.Limit(1).Row(&exists)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -363,11 +364,21 @@ func (app *BaseApp) update(model Model, withValidations bool, isForAuxDB bool) e
 						return errors.New("primary key change is not allowed")
 					}
 
-					_, err = db.Update(modelTableName(e.App, e.Model), data, dbx.HashExp{
+					result, err := db.Update(modelTableName(e.App, e.Model), data, dbx.HashExp{
 						idColumn: e.Model.LastSavedPK(),
 					}).Execute()
+					if err != nil {
+						return err
+					}
 
-					return err
+					// don't report success for a record that was deleted in the meantime
+					if isRecordModel(e.Model) {
+						if total, err := result.RowsAffected(); err == nil && total == 0 {
+							return sql.ErrNoRows
+						}
+					}
+
+					return nil
 				}
 
 				return db.Model(e.Model).Update()
@@ -416,6 +427,15 @@ func (app *BaseApp) update(model Model, withValidations bool, isForAuxDB bool) e
 	}
 
 	return nil
+}
+
+func isRecordModel(model Model) bool {
+	switch model.(type) {
+	case *Record, RecordProxy:
+		return true
+	default:
+		return false
+	}
 }
 
 func validateCollectionId(app App, optTypes ...string) validation.RuleFunc {

@@ -3,7 +3,6 @@ package core
 import (
 	"database/sql/driver"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/compdani/pb-postgress/core/validators"
@@ -200,8 +199,7 @@ func (f *PasswordField) ValidateValue(app App, record *Record) error {
 	}
 
 	if f.Pattern != "" {
-		match, _ := regexp.MatchString(f.Pattern, fp.Plain)
-		if !match {
+		if !matchFieldPattern(f.Pattern, fp.Plain) {
 			return validation.NewError("validation_invalid_format", "Invalid value format")
 		}
 	}

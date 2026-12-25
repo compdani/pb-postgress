@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -8,7 +9,6 @@ import (
 	"github.com/compdani/pb-postgress/core/validators"
 	"github.com/compdani/pb-postgress/tools/types"
 	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/ozzo-validation/v4/is"
 )
 
 func init() {
@@ -136,7 +136,7 @@ func (f *JSONField) PrepareValue(record *Record, raw any) (any, error) {
 			str[0] == '"' ||
 			str[0] == '[' ||
 			str[0] == '{') &&
-			is.JSON.Validate(str) == nil {
+			json.Valid([]byte(str)) {
 			raw = str
 		} else {
 			raw = strconv.Quote(str)
@@ -166,7 +166,7 @@ func (f *JSONField) ValidateValue(app App, record *Record) error {
 		).SetParams(map[string]any{"maxSize": maxSize})
 	}
 
-	if is.JSON.Validate(raw) != nil {
+	if len(raw) > 0 && !json.Valid(raw) {
 		return validation.NewError("validation_invalid_json", "Must be a valid json value")
 	}
 

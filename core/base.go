@@ -44,6 +44,11 @@ const (
 	LocalNotifyDirName        string = ".notify"            // optional watched directory that is used as a cross-platform workaround for synchronizing various runtime states between multiple PgBase instances pointing to the same pb_data
 	LocalTempDirName          string = ".pb_temp_to_delete" // temp pb_data sub directory that will be deleted on each app.Bootstrap()
 
+	// maxDataWriteConns caps the connections of the write pool because it is in
+	// addition to the DataMaxOpenConns ones (PostgreSQL allows 100 connections by
+	// default) and more parallel write transactions rarely improve the throughput.
+	maxDataWriteConns int = 32
+
 	// @todo consider removing after backups refactoring
 	lostFoundDirName string = "lost+found"
 )
@@ -200,6 +205,10 @@ type BaseApp struct {
 	// cached scope of this instance (see instance.go)
 	scopeCache *scopeCache
 
+	// cached db.json instance id and shared file mode/host (see file_host.go)
+	instanceIDCache  *instanceIDCache
+	fileStorageCache *fileStorageCache
+
 	// keeps the cached collections and settings in line with the changes
 	// made by the other instances of the shared database (see cache_sync.go)
 	cacheSync *cacheSync
@@ -211,6 +220,7 @@ type BaseApp struct {
 	ctx                     context.Context
 	config                  *BaseAppConfig
 	txInfo                  *TxAppInfo
+	collectionsIndex        *cachedCollectionsIndex
 	store                   *store.Store[string, any]
 	cron                    *cron.Cron
 	settings                *Settings
@@ -236,7 +246,10 @@ func NewBaseApp(config BaseAppConfig) *BaseApp {
 		hooks:               &appHooks{},
 		settings:            newDefaultSettings(),
 		scopeCache:          &scopeCache{},
+		instanceIDCache:     &instanceIDCache{},
+		fileStorageCache:    &fileStorageCache{},
 		store:               store.New[string, any](nil),
+		collectionsIndex:    &cachedCollectionsIndex{},
 		cron:                cron.New(),
 		subscriptionsBroker: subscriptions.NewBroker(),
 		config:              &config,
@@ -588,8 +601,12 @@ func (app *BaseApp) ClearBootstrap() error {
 			*db = nil
 		}
 
+		// note: the aux builders share the already closed main pools
 		app.auxConcurrentDB = nil
 		app.auxNonconcurrentDB = nil
+
+		app.fileStorageCache.reset()
+
 		if len(errs) > 0 {
 			return errors.Join(errs...)
 		}
@@ -631,10 +648,11 @@ func (app *BaseApp) ConcurrentDB() dbx.Builder {
 	return app.concurrentDB
 }
 
-// NonconcurrentDB returns the nonconcurrent app data.db builder instance.
+// NonconcurrentDB returns the app data.db builder instance used for write operations.
 //
-// The returned db instance is limited only to a single open connection,
-// meaning that it can process only 1 db operation at a time (other queries queue up).
+// Despite its name (kept for compatibility), the returned db instance is NOT
+// limited to a single open connection. It has its own connections pool and the
+// write operations and transactions can run in parallel (see [BaseApp.RunInTransaction]).
 //
 // This method is used mainly internally and in the tests to execute write
 // (save/delete) db operations to coordinate writes within a transaction.
@@ -680,10 +698,11 @@ func (app *BaseApp) AuxConcurrentDB() dbx.Builder {
 	return app.auxConcurrentDB
 }
 
-// AuxNonconcurrentDB returns the nonconcurrent app auxiliary.db builder instance.
+// AuxNonconcurrentDB returns the app auxiliary.db builder instance used for write operations.
 //
-// The returned db instance is limited only to a single open connection,
-// meaning that it can process only 1 db operation at a time (other queries queue up).
+// Despite its name (kept for compatibility), the returned db instance is NOT
+// limited to a single open connection. It shares the connections pool of
+// ConcurrentDB() so that the auxiliary writes don't contend with the main ones.
 //
 // This method is used mainly internally and in the tests to execute write
 // (save/delete) db operations to coordinate writes within a transaction.
@@ -873,17 +892,19 @@ const (
 // fileStorageKind reports where the record files of c (or the app files
 // when c is nil) are stored. host is set only for fileStorageRemote.
 func (app *BaseApp) fileStorageKind(c *Collection) (string, *FileHost, error) {
-	if app.IsBootstrapped() && app.HasTable("_fileHosts") {
-		mode, err := app.FileMode()
+	var state *fileStorageState
+	if app.IsBootstrapped() {
+		var err error
+		state, err = app.fileStorageState()
 		if err != nil {
 			return "", nil, err
 		}
+	}
+
+	if state != nil {
+		mode, host := state.mode, state.host
 		if mode == "s3" {
 			return fileStorageS3, nil, nil
-		}
-		host, err := app.FileHost()
-		if err != nil {
-			return "", nil, err
 		}
 		// A full PgBase host serves the other instances in any mode. A
 		// bucket serves only fileServer mode, so a bucket started next to
@@ -1402,13 +1423,17 @@ func (app *BaseApp) initDataDB() error {
 	concurrentDB.DB().SetMaxIdleConns(app.config.DataMaxIdleConns)
 	concurrentDB.DB().SetConnMaxIdleTime(3 * time.Minute)
 
+	// The writes have their own pool because a transaction could need a second
+	// connection for a read outside of it (e.g. from a hook that uses the parent app).
+	// With a shared pool enough parallel transactions will block each other forever.
 	nonconcurrentDB, err := connect(dbPath)
 	if err != nil {
+		_ = concurrentDB.Close()
 		return err
 	}
 	nonconcurrentDB = nonconcurrentDB.WithContext(app.Context())
-	nonconcurrentDB.DB().SetMaxOpenConns(1)
-	nonconcurrentDB.DB().SetMaxIdleConns(1)
+	nonconcurrentDB.DB().SetMaxOpenConns(min(app.config.DataMaxOpenConns, maxDataWriteConns))
+	nonconcurrentDB.DB().SetMaxIdleConns(min(app.config.DataMaxIdleConns, maxDataWriteConns))
 	nonconcurrentDB.DB().SetConnMaxIdleTime(3 * time.Minute)
 
 	if app.IsDev() {
@@ -1454,7 +1479,19 @@ func normalizeSQLLog(sql string) string {
 
 func (app *BaseApp) initAuxDB() error {
 	app.auxConcurrentDB = app.concurrentDB
-	app.auxNonconcurrentDB = app.nonconcurrentDB
+
+	// The aux writes (e.g. the activity logs) don't have to be coordinated
+	// with the main ones, so they use the concurrent pool to not take
+	// connections from the write one.
+	//
+	// The builder is cloned in order to still be distinguishable from the
+	// auxConcurrentDB one, which is how a transaction is recognized.
+	concurrentDB, ok := app.concurrentDB.(*dbx.DB)
+	if !ok {
+		return fmt.Errorf("unexpected concurrent db type %T", app.concurrentDB)
+	}
+	app.auxNonconcurrentDB = concurrentDB.WithContext(app.Context())
+
 	return nil
 }
 
@@ -1485,6 +1522,11 @@ func supportFiles(m Model) bool {
 	return false
 }
 
+const (
+	systemHookIdCollectionGuard     = "__pbCollectionGuardSystemHook__"
+	systemHookIdCollectionScopeJoin = "__pbCollectionScopeJoinSystemHook__"
+)
+
 func (app *BaseApp) registerBaseHooks() {
 	// Reject hidden metadata writes before collection-specific hooks can run.
 	guardCollection := func(e *ModelEvent) error {
@@ -1507,12 +1549,12 @@ func (app *BaseApp) registerBaseHooks() {
 		}
 		return e.Next()
 	}
-	app.OnModelValidate().Bind(&hook.Handler[*ModelEvent]{Func: guardCollection, Priority: -999999})
-	app.OnModelCreate().Bind(&hook.Handler[*ModelEvent]{Func: guardCollection, Priority: -999999})
+	app.OnModelValidate().Bind(&hook.Handler[*ModelEvent]{Id: systemHookIdCollectionGuard, Func: guardCollection, Priority: -999999})
+	app.OnModelCreate().Bind(&hook.Handler[*ModelEvent]{Id: systemHookIdCollectionGuard, Func: guardCollection, Priority: -999999})
 	app.OnModelUpdate().Bind(&hook.Handler[*ModelEvent]{Func: guardCollection, Priority: -999999})
 	// In allow mode a newly created collection joins this instance's scope,
 	// so its table is created and it stays visible here.
-	app.OnModelCreate().Bind(&hook.Handler[*ModelEvent]{Func: func(e *ModelEvent) error {
+	app.OnModelCreate().Bind(&hook.Handler[*ModelEvent]{Id: systemHookIdCollectionScopeJoin, Func: func(e *ModelEvent) error {
 		if c, ok := e.Model.(*Collection); ok && !c.System && c.IsNew() {
 			ba := asBaseApp(e.App)
 			if ba != nil && ba.IsBootstrapped() && ba.HasTable("_instances") {
@@ -1611,11 +1653,13 @@ func (app *BaseApp) registerBaseHooks() {
 						slog.String("error", err.Error()),
 					)
 				} else {
+					// note: resolved outside of the goroutine because e could be modified by the next hooks
+					collection := resolveFilesManagerCollection(e.Model)
+
 					// run in the background for "optimistic" delete to avoid blocking the delete transaction
 					routine.FireAndForget(func() {
 						defer deleteSem.Release(1)
 
-						collection := resolveFilesManagerCollection(e.Model)
 						if err := deletePrefix(collection, prefix); err != nil {
 							app.Logger().Error(
 								"Failed to delete storage prefix (non critical error; usually could happen because of S3 api limits)",
@@ -1708,6 +1752,13 @@ func (app *BaseApp) initLogger() error {
 		return app.AuxRunInTransaction(func(txApp App) error {
 			tx := txApp.AuxNonconcurrentDB()
 
+			// the logs can be inserted at once only if no one listens for the individual models
+			bulk := !withSavepoints && !app.hasLogCreateHooks()
+			var models []*Log
+			if bulk {
+				models = make([]*Log, 0, len(logs))
+			}
+
 			for _, l := range logs {
 				// a new model per log, since the model hooks queued until the
 				// transaction ends keep a reference to it
@@ -1718,6 +1769,11 @@ func (app *BaseApp) initLogger() error {
 				model.Message = l.Message
 				model.Data = l.Data
 				model.Created, _ = types.ParseDateTime(l.Time)
+
+				if bulk {
+					models = append(models, model)
+					continue
+				}
 
 				if !withSavepoints {
 					if err := txApp.AuxSave(model); err != nil {
@@ -1743,6 +1799,12 @@ func (app *BaseApp) initLogger() error {
 				}
 			}
 
+			if bulk {
+				if err := insertLogs(txApp, models); err != nil {
+					return errLogWriteRetry // roll back and retry with savepoints
+				}
+			}
+
 			return nil
 		})
 	}
@@ -1754,13 +1816,10 @@ func (app *BaseApp) initLogger() error {
 
 		// write the accumulated logs
 		//
-		// note: based on several local tests there is no
-		// significant performance difference between small number
-		// of separate write queries vs 1 big INSERT
-		//
 		// A failed statement aborts a postgres transaction, so one bad log
 		// would fail (and roll back) every other log of the batch. The batch
-		// is written as is first; only if an insert fails, it is written
+		// is written as is first (with a single INSERT if there are no custom
+		// _logs model create hooks); only if an insert fails, it is written
 		// again with each insert under a savepoint, skipping the bad logs.
 		//
 		// note: on such a retry the _logs model hooks of the first attempt

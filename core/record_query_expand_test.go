@@ -5,7 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -521,8 +525,190 @@ func TestExpandRecordsQuerySkipDuplicatedIds(t *testing.T) {
 	}
 
 	// "oap640cot4yru2s" is used in both relations but must exists only once
-	expected := "SELECT \"users\".* FROM \"users\" WHERE \"users\".\"id\" IN ('oap640cot4yru2s', 'bgs820n361vj1qd', '4q1xlclmfloku33')"
+	expected := "SELECT \"users\".* FROM \"users\" WHERE [[users.id]] = ANY(CAST('{\"oap640cot4yru2s\",\"bgs820n361vj1qd\",\"4q1xlclmfloku33\"}' AS TEXT[]))"
 	if concurrentQueries[0] != expected {
 		t.Fatalf("Expected query\n%v\ngot\n%v", expected, concurrentQueries[0])
+	}
+}
+
+// captureQueries logs the queries of the concurrent pool from now on.
+func captureQueries(app core.App) func() []string {
+	var mu sync.Mutex
+	var queries []string
+	app.ConcurrentDB().(*dbx.DB).QueryLogFunc = func(_ context.Context, _ time.Duration, sql string, _ *sql.Rows, _ error) {
+		mu.Lock()
+		defer mu.Unlock()
+		queries = append(queries, sql)
+	}
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(queries)
+	}
+}
+
+func TestBackRelationExpandBatch(t *testing.T) {
+	t.Parallel()
+
+	app, _ := tests.NewTestApp(t)
+	defer app.Cleanup()
+
+	const limit = 1000 // the max back-relations per record
+
+	parents := saveTestCollection(t, app, "br_parents")
+	child := core.NewBaseCollection("br_children")
+	child.Fields.Add(
+		&core.RelationField{Name: "indexed", CollectionId: parents.Id, MaxSelect: 1},
+		&core.RelationField{Name: "plain", CollectionId: parents.Id, MaxSelect: 1},
+		&core.RelationField{Name: "multi", CollectionId: parents.Id, MaxSelect: 10},
+	)
+	child.AddIndex("idx_br_children_indexed", false, "indexed", "")
+	if err := app.Save(child); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{"parentovermax00", "parentwithtwo00", "parentwithnon00"} {
+		saveTestRecord(t, app, parents, map[string]any{"id": id})
+	}
+
+	insert := func(prefix, parent string, total int) {
+		_, err := app.NonconcurrentDB().NewQuery(`
+			INSERT INTO {{br_children}} ([[id]], [[indexed]], [[plain]], [[multi]])
+			SELECT {:prefix} || lpad(i::text, 14, '0'), {:parent}, {:parent}, jsonb_build_array({:parent}::text, {:parent}::text, 'missing')
+			FROM generate_series(1, ` + strconv.Itoa(total) + `) i
+		`).Bind(dbx.Params{"prefix": prefix, "parent": parent}).Execute()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("a", "parentovermax00", limit+5)
+	insert("b", "parentwithtwo00", 2)
+
+	view := core.NewViewCollection("br_view")
+	view.ViewQuery = "SELECT id, plain FROM br_children"
+	if err := app.Save(view); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rel := range []string{
+		"br_children_via_indexed",
+		"br_children_via_plain",
+		"br_children_via_multi",
+		"br_view_via_plain",
+	} {
+		t.Run(rel, func(t *testing.T) {
+			records, err := app.FindAllRecords(parents)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			queries := captureQueries(app)
+
+			if errs := app.ExpandRecords(records, []string{rel}, nil); len(errs) > 0 {
+				t.Fatalf("Unexpected expand errors: %v", errs)
+			}
+
+			if all := queries(); len(all) != 2 {
+				t.Fatalf("Expected 2 queries (ids and records), got %d:\n%s", len(all), strings.Join(all, "\n"))
+			}
+
+			for _, r := range records {
+				ids := []string{}
+				for _, item := range r.ExpandedAll(rel) {
+					ids = append(ids, item.Id)
+				}
+
+				var prefix string
+				var total int
+				switch r.Id {
+				case "parentovermax00":
+					prefix, total = "a", limit
+				case "parentwithtwo00":
+					prefix, total = "b", 2
+				}
+
+				if len(ids) != total {
+					t.Fatalf("[%s] Expected %d back-relations, got %d", r.Id, total, len(ids))
+				}
+				for i, id := range ids {
+					if expected := fmt.Sprintf("%s%014d", prefix, i+1); id != expected {
+						t.Fatalf("[%s] Expected id %q at %d, got %q", r.Id, expected, i, id)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestExpandRecordsConcurrently(t *testing.T) {
+	t.Parallel()
+
+	app, _ := tests.NewTestApp(t)
+	defer app.Cleanup()
+
+	// overlapping and failing paths
+	expands := []string{
+		"rel_one_no_cascade",
+		"rel_many_no_cascade",
+		"rel_many_cascade",
+		"self_rel_many.self_rel_one",
+		"self_rel_many.rel_many_cascade",
+		"self_rel_one.self_rel_many",
+		"missing",
+		"demo4_via_self_rel_many.self_rel_one",
+	}
+
+	fetchFunc := func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+		return app.FindRecordsByIds(relField.CollectionId, ids)
+	}
+
+	expand := func(fn func(records []*core.Record) map[string]error) (string, map[string]error) {
+		records, err := app.FindAllRecords("demo4")
+		if err != nil {
+			t.Fatal(err)
+		}
+		errs := fn(records)
+		raw, err := json.Marshal(records)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw), errs
+	}
+
+	// a custom func is always called sequentially
+	expected, expectedErrs := expand(func(records []*core.Record) map[string]error {
+		return app.ExpandRecords(records, expands, fetchFunc)
+	})
+	if len(expectedErrs) != 1 || expectedErrs["missing"] == nil {
+		t.Fatalf("Expected only the missing path to fail, got %v", expectedErrs)
+	}
+
+	for range 10 {
+		result, errs := expand(func(records []*core.Record) map[string]error {
+			return core.ExpandRecordsConcurrently(app, records, expands, fetchFunc)
+		})
+		if len(errs) != 1 || errs["missing"] == nil {
+			t.Fatalf("Expected only the missing path to fail, got %v", errs)
+		}
+		if result != expected {
+			t.Fatalf("Expected the same result as the sequential expand\n%s\ngot\n%s", expected, result)
+		}
+	}
+
+	// a panic is returned as an error
+	records, err := app.FindAllRecords("demo4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	errs := core.ExpandRecordsConcurrently(app, records, []string{"self_rel_one", "self_rel_many"},
+		func(relField *core.RelationField, ids []string) ([]*core.Record, error) {
+			if relField.Name == "self_rel_one" {
+				panic("test")
+			}
+			return fetchFunc(relField, ids)
+		},
+	)
+	if len(errs) != 1 || errs["self_rel_one"] == nil {
+		t.Fatalf("Expected only self_rel_one to fail, got %v", errs)
 	}
 }

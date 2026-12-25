@@ -2,6 +2,8 @@ package core
 
 import (
 	"database/sql/driver"
+	"strconv"
+	"strings"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/compdani/pb-postgress/tools/list"
@@ -166,6 +168,11 @@ func (f *RelationField) PrepareValue(record *Record, raw any) (any, error) {
 }
 
 func (f *RelationField) normalizeValue(raw any) any {
+	// fast path for a plain single value (eg. loaded from the db)
+	if str, ok := raw.(string); ok && !f.IsMultiple() && !strings.Contains(str, "[") {
+		return str
+	}
+
 	val := list.ToUniqueStringSlice(raw)
 
 	if !f.IsMultiple() {
@@ -195,44 +202,166 @@ func (f *RelationField) DriverValue(record *Record) (driver.Value, error) {
 
 // ValidateValue implements [Field.ValidateValue] interface method.
 func (f *RelationField) ValidateValue(app App, record *Record) error {
+	check, err := f.prepareCheck(app, record)
+	if err != nil || check == nil {
+		return err
+	}
+
+	return check.run(app)
+}
+
+// prepareCheck performs all value validations of the field except the check for existing
+// related records, which is returned separately (or nil if there is nothing to check).
+func (f *RelationField) prepareCheck(app App, record *Record) (*relationCheck, error) {
 	ids := list.ToUniqueStringSlice(record.GetRaw(f.Name))
 	if len(ids) == 0 {
 		if f.Required {
-			return validation.ErrRequired
+			return nil, validation.ErrRequired
 		}
-		return nil // nothing to check
+		return nil, nil // nothing to check
 	}
 
 	if f.MinSelect > 0 && len(ids) < f.MinSelect {
-		return validation.NewError("validation_not_enough_values", "Select at least {{.minSelect}}").
+		return nil, validation.NewError("validation_not_enough_values", "Select at least {{.minSelect}}").
 			SetParams(map[string]any{"minSelect": f.MinSelect})
 	}
 
 	maxSelect := max(f.MaxSelect, 1)
 	if len(ids) > maxSelect {
-		return validation.NewError("validation_too_many_values", "Select no more than {{.maxSelect}}").
+		return nil, validation.NewError("validation_too_many_values", "Select no more than {{.maxSelect}}").
 			SetParams(map[string]any{"maxSelect": maxSelect})
 	}
 
-	// check if the related records exist
-	// ---
+	// check only the new related records
+	// (the ones that are already persisted with the record were checked when they were added)
+	if !record.IsNew() {
+		original := list.ToUniqueStringSlice(record.originalData[f.Name])
+		ids = list.SubtractSlice(ids, original)
+		if len(ids) == 0 {
+			return nil, nil // no new relations
+		}
+	}
+
 	relCollection, err := app.FindCachedCollectionByNameOrId(f.CollectionId)
 	if err != nil {
-		return validation.NewError("validation_missing_rel_collection", "Relation connection is missing or cannot be accessed")
+		return nil, validation.NewError("validation_missing_rel_collection", "Relation connection is missing or cannot be accessed")
 	}
 
-	var total int
-	_ = app.ConcurrentDB().
-		Select("count(*)").
-		From(relCollection.Name).
-		AndWhere(dbx.In("id", list.ToInterfaceSlice(ids)...)).
-		Row(&total)
-	if total != len(ids) {
+	return &relationCheck{fieldName: f.Name, collection: relCollection, ids: ids}, nil
+}
+
+// relationCheck checks that all records with the specified ids exist.
+type relationCheck struct {
+	fieldName  string
+	collection *Collection
+	ids        []string // unique and non-empty
+}
+
+// isRegular reports whether the ids are searched in the primary key of a regular collection table.
+func (c *relationCheck) isRegular() bool {
+	return !c.collection.IsView() && !c.collection.IsExternal()
+}
+
+func (c *relationCheck) result(total int) error {
+	if total != len(c.ids) {
 		return validation.NewError("validation_missing_rel_records", "Failed to find all relation records with the provided ids")
 	}
-	// ---
-
 	return nil
+}
+
+func (c *relationCheck) run(app App) error {
+	var total int
+
+	query := app.ConcurrentDB().
+		Select("count(*)").
+		From(c.collection.Name).
+		AndWhere(dbx.In("id", list.ToInterfaceSlice(c.ids)...))
+	if len(c.ids) == 1 && c.isRegular() {
+		withFixedPlan(query)
+	}
+	_ = query.Row(&total)
+
+	return c.result(total)
+}
+
+// runRelationChecks executes the provided checks and returns the errors by field name.
+//
+// The checks for the regular collections are executed with a single query.
+func runRelationChecks(app App, checks []*relationCheck) map[string]error {
+	errs := map[string]error{}
+
+	var batch []*relationCheck
+	for _, c := range checks {
+		if c.isRegular() {
+			batch = append(batch, c)
+		}
+	}
+
+	var totals []int
+	if len(batch) > 1 {
+		totals = countRelations(app, batch)
+	}
+
+	var batchIndex int
+	for _, c := range checks {
+		var err error
+		if totals != nil && c.isRegular() {
+			err = c.result(totals[batchIndex])
+			batchIndex++
+		} else {
+			err = c.run(app)
+		}
+		if err != nil {
+			errs[c.fieldName] = err
+		}
+	}
+
+	return errs
+}
+
+// countRelations returns the total existing records of each check.
+//
+// It returns nil if the query failed, in which case the checks have to be
+// executed one by one in order to find out which of them are not valid.
+func countRelations(app App, checks []*relationCheck) []int {
+	params := make(dbx.Params, len(checks))
+	totals := make([]int, len(checks))
+	dest := make([]any, len(checks))
+
+	// the plan of the array conditions depends on the number of the ids
+	fixedPlan := true
+
+	var sb strings.Builder
+	sb.WriteString("SELECT ")
+	for i, c := range checks {
+		dest[i] = &totals[i]
+
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		param := "rel" + strconv.Itoa(i)
+		sb.WriteString("(SELECT count(*) FROM {{" + c.collection.Name + "}} WHERE [[id]]=")
+		if len(c.ids) == 1 {
+			sb.WriteString("{:" + param + "}")
+			params[param] = c.ids[0]
+		} else {
+			fixedPlan = false
+			sb.WriteString("ANY(CAST({:" + param + "} AS TEXT[]))")
+			params[param] = textArrayLiteral(c.ids)
+		}
+		sb.WriteString(")")
+	}
+
+	query := app.ConcurrentDB().NewQuery(sb.String()).Bind(params)
+	query.WithExecHook(func(q *dbx.Query, op func() error) error {
+		return (&recordRows{fixedPlan: fixedPlan, trusted: true}).attachTo(q, op)
+	})
+
+	if err := query.Row(dest...); err != nil {
+		return nil
+	}
+
+	return totals
 }
 
 // ValidateSettings implements [Field.ValidateSettings] interface method.

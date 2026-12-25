@@ -86,8 +86,9 @@ client only receives the events of writes made on the instance it is connected t
 
 A transaction that writes records inserts thin events (collection id, record id,
 action) into `_realtimeEvents` as its last statements, numbered with a per-process
-sequence. A process has one write connection, so its sequence is in commit order and
-no cluster-wide lock is needed. Every other instance polls the events of each live
+sequence. The transactions of a process run in parallel, but the ones with events take a
+process-local lock right before numbering them and release it after the commit, so the
+sequence is always in commit order and no cluster-wide lock is needed. Every other instance polls the events of each live
 process (`_realtimeBoots`, 250ms by default, `core.RealtimeBusInterval`), reloads
 the record and broadcasts it to its own clients with its own API rules and scope. The
 writer doesn't read its own events. There is deliberately no NOTIFY: in a
@@ -129,7 +130,7 @@ Known limits (accepted for the first release):
 * Settings are updated in place and read without a lock, as before. Reloads
   outside a transaction are serialized (the lock is reentrant, so a reload hook
   may save settings), hooks included. A reload inside a transaction does not
-  take that lock (it owns the single write connection), so it can overlap
+  take that lock (its holder could be waiting for the rows changed by the transaction), so it can overlap
   the hooks of a concurrent reload.
 * A settings reload hook must not wait for another goroutine that reloads the
   settings: the reload lock is held for the whole reload.

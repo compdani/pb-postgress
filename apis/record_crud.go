@@ -2,10 +2,13 @@ package apis
 
 import (
 	cryptoRand "crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,11 +67,17 @@ func recordsList(e *core.RequestEvent) error {
 	fieldsResolver := core.NewRecordFieldResolver(e.App, collection, requestInfo, true)
 
 	if !requestInfo.HasSuperuserAuth() && collection.ListRule != nil && *collection.ListRule != "" {
-		expr, err := search.FilterData(*collection.ListRule).BuildExpr(fieldsResolver)
-		if err != nil {
-			return err
+		allowed, isStatic := core.EvalStaticRule(collection, *collection.ListRule, requestInfo)
+		if !isStatic {
+			expr, err := search.FilterData(*collection.ListRule).BuildExpr(fieldsResolver)
+			if err != nil {
+				return err
+			}
+			query.AndWhere(expr)
+		} else if !allowed {
+			// note: still executed in order to validate the client-side filter and sort
+			query.AndWhere(dbx.NewExp("0=1"))
 		}
-		query.AndWhere(expr)
 
 		// will be applied by the search provider right before executing the query
 		// fieldsResolver.UpdateQuery(query)
@@ -81,8 +90,14 @@ func recordsList(e *core.RequestEvent) error {
 
 	searchProvider.CountCol("id")
 
+	// note: the malformed query parameters are ignored
+	err = searchProvider.ParseValues(e.Request.URL.Query())
+	if err != nil {
+		return firstApiError(err, e.BadRequestError("", err))
+	}
+
 	records := []*core.Record{}
-	result, err := searchProvider.ParseAndExec(e.Request.URL.Query().Encode(), &records)
+	result, err := searchProvider.Exec(&records)
 	if err != nil {
 		return firstApiError(err, e.BadRequestError("", err))
 	}
@@ -163,26 +178,7 @@ func recordView(e *core.RequestEvent) error {
 		return e.ForbiddenError("Only superusers can perform this action.", nil)
 	}
 
-	ruleFunc := func(q *dbx.SelectQuery) error {
-		if !requestInfo.HasSuperuserAuth() && collection.ViewRule != nil && *collection.ViewRule != "" {
-			resolver := core.NewRecordFieldResolver(e.App, collection, requestInfo, true)
-
-			expr, err := search.FilterData(*collection.ViewRule).BuildExpr(resolver)
-			if err != nil {
-				return err
-			}
-
-			q.AndWhere(expr)
-
-			err = resolver.UpdateQuery(q)
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	record, fetchErr := e.App.FindRecordById(collection, recordId, ruleFunc)
+	record, fetchErr := findRecordByIdAndRule(e.App, collection, recordId, collection.ViewRule, requestInfo)
 	if fetchErr != nil || record == nil {
 		return firstApiError(err, e.NotFoundError("", fetchErr))
 	}
@@ -264,15 +260,28 @@ func recordCreate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 		}
 
 		// check the request and record data against the create and manage rules
-		if !hasSuperuserAuth && collection.CreateRule != nil {
+		// (skipped when there is nothing to evaluate)
+		needsCreateRuleQuery := !hasSuperuserAuth && collection.CreateRule != nil && *collection.CreateRule != ""
+		if needsCreateRuleQuery {
+			allowed, isStatic := core.EvalStaticRule(collection, *collection.CreateRule, requestInfo)
+			if isStatic && !allowed {
+				return e.BadRequestError("Failed to create record", errors.New("create rule failure"))
+			}
+			needsCreateRuleQuery = !isStatic
+		}
+		if !hasSuperuserAuth && collection.CreateRule != nil &&
+			(needsCreateRuleQuery || needsManageRuleCheck(requestInfo, collection)) {
 			dummyRecord := record.Clone()
 
-			dummyRandomPart := "__pb_create__" + security.PseudorandomString(6)
+			// note: it doesn't have to be random because it is used only for the name of
+			// a CTE (aka. it is visible only for the query that defines it) and this way
+			// the SQL of the check is always the same
+			const dummySuffix = "__pb_create__rule"
 
 			// set an id if it doesn't have already
 			// (the value doesn't matter; it is used only to minimize the breaking changes with earlier versions)
 			if dummyRecord.Id == "" {
-				dummyRecord.Id = "__temp_id__" + dummyRandomPart
+				dummyRecord.Id = "__temp_id__" + dummySuffix
 			}
 
 			// unset the verified field to prevent manage API rule misuse in case the rule relies on it
@@ -287,7 +296,8 @@ func recordCreate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 			dummyParams := make(dbx.Params, len(dummyExport))
 			selects := make([]string, 0, len(dummyExport))
 			var param string
-			for k, v := range dummyExport {
+			for _, k := range slices.Sorted(maps.Keys(dummyExport)) {
+				v := dummyExport[k]
 				k = inflector.Columnify(k) // columnify is just as extra measure in case of custom fields
 				param = "__pb_create__" + k
 				dummyParams[param] = v
@@ -309,13 +319,13 @@ func recordCreate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 
 			// shallow clone the current collection
 			dummyCollection := *collection
-			dummyCollection.Id += dummyRandomPart
-			dummyCollection.Name += inflector.Columnify(dummyRandomPart)
+			dummyCollection.Id += dummySuffix
+			dummyCollection.Name += inflector.Columnify(dummySuffix)
 
 			withFrom := fmt.Sprintf("WITH {{%s}} as (SELECT %s)", dummyCollection.Name, strings.Join(selects, ","))
 
-			// check non-empty create rule
-			if *dummyCollection.CreateRule != "" {
+			// check the create rule (if not already)
+			if needsCreateRuleQuery {
 				ruleQuery := e.App.ConcurrentDB().Select("(1)").PreFragment(withFrom).From(dummyCollection.Name).AndBind(dummyParams)
 
 				resolver := core.NewRecordFieldResolver(e.App, &dummyCollection, requestInfo, true)
@@ -432,7 +442,14 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 		}
 
 		// eager fetch the record so that the modifiers field values can be resolved
-		record, err := e.App.FindRecordById(collection, recordId)
+		//
+		// (locked in case of a transaction, e.g. in a batch request, to not lose
+		// the changes of the other transactions that are modifying it)
+		var optLock func(q *dbx.SelectQuery) error
+		if e.App.IsTransactional() {
+			optLock = core.LockForUpdate
+		}
+		record, err := e.App.FindRecordById(collection, recordId, optLock)
 		if err != nil {
 			return firstApiError(err, e.NotFoundError("", err))
 		}
@@ -446,29 +463,17 @@ func recordUpdate(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 		// available when accessing requestInfo.Body
 		requestInfo.Body = data
 
-		ruleFunc := func(q *dbx.SelectQuery) error {
-			if !hasSuperuserAuth && collection.UpdateRule != nil && *collection.UpdateRule != "" {
-				resolver := core.NewRecordFieldResolver(e.App, collection, requestInfo, true)
-
-				expr, err := search.FilterData(*collection.UpdateRule).BuildExpr(resolver)
-				if err != nil {
-					return err
-				}
-
-				q.AndWhere(expr)
-
-				err = resolver.UpdateQuery(q)
-				if err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-
 		// refetch with access checks
-		record, err = e.App.FindRecordById(collection, recordId, ruleFunc)
-		if err != nil {
-			return firstApiError(err, e.NotFoundError("", err))
+		if !hasSuperuserAuth && *collection.UpdateRule != "" {
+			allowed, isStatic := core.EvalStaticRule(collection, *collection.UpdateRule, requestInfo)
+			if !isStatic {
+				record, err = findRecordByIdAndRule(e.App, collection, recordId, collection.UpdateRule, requestInfo)
+				if err != nil {
+					return firstApiError(err, e.NotFoundError("", err))
+				}
+			} else if !allowed {
+				return e.NotFoundError("", sql.ErrNoRows)
+			}
 		}
 
 		form := forms.NewRecordUpsert(e.App, record)
@@ -568,26 +573,7 @@ func recordDelete(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 			return e.ForbiddenError("Only superusers can perform this action.", nil)
 		}
 
-		ruleFunc := func(q *dbx.SelectQuery) error {
-			if !requestInfo.HasSuperuserAuth() && collection.DeleteRule != nil && *collection.DeleteRule != "" {
-				resolver := core.NewRecordFieldResolver(e.App, collection, requestInfo, true)
-
-				expr, err := search.FilterData(*collection.DeleteRule).BuildExpr(resolver)
-				if err != nil {
-					return err
-				}
-
-				q.AndWhere(expr)
-
-				err = resolver.UpdateQuery(q)
-				if err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-
-		record, err := e.App.FindRecordById(collection, recordId, ruleFunc)
+		record, err := findRecordByIdAndRule(e.App, collection, recordId, collection.DeleteRule, requestInfo)
 		if err != nil || record == nil {
 			return e.NotFoundError("", err)
 		}
@@ -637,6 +623,42 @@ func recordDelete(responseWriteAfterTx bool, optFinalizer func(data any) error) 
 }
 
 // -------------------------------------------------------------------
+
+// findRecordByIdAndRule returns the record with the specified
+// id only if the client satisfies the provided collection rule.
+//
+// Note that nil rule must be checked by the caller.
+func findRecordByIdAndRule(
+	app core.App,
+	collection *core.Collection,
+	recordId string,
+	rule *string,
+	requestInfo *core.RequestInfo,
+) (*core.Record, error) {
+	if requestInfo.HasSuperuserAuth() || rule == nil || *rule == "" {
+		return app.FindRecordById(collection, recordId)
+	}
+
+	if allowed, isStatic := core.EvalStaticRule(collection, *rule, requestInfo); isStatic {
+		if !allowed {
+			return nil, sql.ErrNoRows
+		}
+		return app.FindRecordById(collection, recordId)
+	}
+
+	return app.FindRecordById(collection, recordId, func(q *dbx.SelectQuery) error {
+		resolver := core.NewRecordFieldResolver(app, collection, requestInfo, true)
+
+		expr, err := search.FilterData(*rule).BuildExpr(resolver)
+		if err != nil {
+			return err
+		}
+
+		q.AndWhere(expr)
+
+		return resolver.UpdateQuery(q)
+	})
+}
 
 func recordDataFromRequest(e *core.RequestEvent, record *core.Record) (map[string]any, error) {
 	info, err := e.RequestInfo()
@@ -736,27 +758,27 @@ func extractUploadedFiles(re *core.RequestEvent, collection *core.Collection, pr
 	return result, nil
 }
 
+// needsManageRuleCheck reports whether the collection manage rule has to be
+// evaluated in order to determine the client's auth management permissions.
+func needsManageRuleCheck(requestInfo *core.RequestInfo, collection *core.Collection) bool {
+	return collection.IsAuth() &&
+		// nil and empty are only for superusers (manageRule can't be empty)
+		collection.ManageRule != nil && *collection.ManageRule != "" &&
+		// no auth record
+		requestInfo != nil && requestInfo.Auth != nil
+}
+
 // hasAuthManageAccess checks whether the client is allowed to have
 // [forms.RecordUpsert] auth management permissions
 // (e.g. allowing to change system auth fields without oldPassword).
 func hasAuthManageAccess(app core.App, requestInfo *core.RequestInfo, collection *core.Collection, query *dbx.SelectQuery) bool {
-	if !collection.IsAuth() {
+	if !needsManageRuleCheck(requestInfo, collection) {
 		return false
-	}
-
-	manageRule := collection.ManageRule
-
-	if manageRule == nil || *manageRule == "" {
-		return false // only for superusers (manageRule can't be empty)
-	}
-
-	if requestInfo == nil || requestInfo.Auth == nil {
-		return false // no auth record
 	}
 
 	resolver := core.NewRecordFieldResolver(app, collection, requestInfo, true)
 
-	expr, err := search.FilterData(*manageRule).BuildExpr(resolver)
+	expr, err := search.FilterData(*collection.ManageRule).BuildExpr(resolver)
 	if err != nil {
 		app.Logger().Error("Manage rule build expression error", "error", err, "collectionId", collection.Id)
 		return false

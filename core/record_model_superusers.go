@@ -23,6 +23,15 @@ func (app *BaseApp) registerSuperuserHooks() {
 			txErr := e.App.RunInTransaction(func(txApp App) error {
 				e.App = txApp
 
+				// lock the superusers to prevent parallel transactions to delete the last ones
+				var ids []string
+				err := e.App.RecordQuery(CollectionNameSuperusers).Select("id").OrderBy("id").PostFragment("FOR UPDATE").Column(&ids)
+				if err != nil {
+					return fmt.Errorf("failed to lock the superusers: %w", err)
+				}
+
+				// note: must be a separate query because the above doesn't see the superusers
+				// created by the transactions that it had to wait for
 				total, err := e.App.CountRecords(CollectionNameSuperusers)
 				if err != nil {
 					return fmt.Errorf("failed to fetch total superusers count: %w", err)

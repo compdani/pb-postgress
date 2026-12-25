@@ -26,6 +26,12 @@ type FileChange struct {
 	CreatedAt  time.Time `db:"created_at" json:"created_at"`
 }
 
+func collectionHasFileFields(collection *Collection) bool {
+	return slices.ContainsFunc(collection.Fields, func(f Field) bool {
+		return f.Type() == FieldTypeFile
+	})
+}
+
 func recordFileNames(record *Record) []string {
 	var names []string
 	if record == nil {

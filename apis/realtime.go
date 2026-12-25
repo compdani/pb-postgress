@@ -475,6 +475,7 @@ func bindRealtimeEvents(app core.App) {
 	})
 
 	app.OnModelAfterCreateSuccess().Bind(&hook.Handler[*core.ModelEvent]{
+		Id: core.SystemHookIdRealtimeRecordCreate,
 		Func: func(e *core.ModelEvent) error {
 			record := realtimeResolveRecord(e.App, e.Model, "")
 			if record != nil {

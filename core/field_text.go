@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/compdani/pb-postgress/core/validators"
 	"github.com/compdani/pb-postgress/tools/security"
+	"github.com/compdani/pb-postgress/tools/store"
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/spf13/cast"
 )
@@ -230,8 +232,8 @@ func (f *TextField) ValidatePlainValue(value string) error {
 		return nil // nothing to check
 	}
 
-	// note: casted to []rune to count multi-byte chars as one
-	length := len([]rune(value))
+	// note: use the runes count to count multi-byte chars as one
+	length := utf8.RuneCountInString(value)
 
 	if f.Min > 0 && length < f.Min {
 		return validation.NewError("validation_min_text_constraint", "Must be at least {{.min}} character(s).").
@@ -249,8 +251,7 @@ func (f *TextField) ValidatePlainValue(value string) error {
 	}
 
 	if f.Pattern != "" {
-		match, _ := regexp.MatchString(f.Pattern, value)
-		if !match {
+		if !matchFieldPattern(f.Pattern, value) {
 			return validation.NewError("validation_invalid_format", "Invalid value format.")
 		}
 	}
@@ -276,6 +277,35 @@ func (f *TextField) ValidatePlainValue(value string) error {
 	}
 
 	return nil
+}
+
+var cachedFieldPatterns = store.New[string, *regexp.Regexp](nil)
+
+// matchFieldPattern checks if value matches the provided regex pattern.
+//
+// Returns false in case the pattern is invalid.
+func matchFieldPattern(pattern string, value string) bool {
+	if pattern == defaultLowercaseRecordIdPattern {
+		for i := 0; i < len(value); i++ {
+			if c := value[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+				return false
+			}
+		}
+		return value != ""
+	}
+
+	regex := cachedFieldPatterns.Get(pattern)
+	if regex == nil {
+		var err error
+		regex, err = regexp.Compile(pattern)
+		if err != nil {
+			return false
+		}
+		// (the limit size is arbitrary and it is there to prevent the cache growing too big)
+		cachedFieldPatterns.SetIfLessThanLimit(pattern, regex, 500)
+	}
+
+	return regex.MatchString(value)
 }
 
 // ValidateSettings implements [Field.ValidateSettings] interface method.

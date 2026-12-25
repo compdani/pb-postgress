@@ -237,10 +237,11 @@ type App interface {
 	// In a transaction the ConcurrentDB() and NonconcurrentDB() refer to the same *dbx.TX instance.
 	ConcurrentDB() dbx.Builder
 
-	// NonconcurrentDB returns the nonconcurrent app data.db builder instance.
+	// NonconcurrentDB returns the app data.db builder instance used for write operations.
 	//
-	// The returned db instance is limited only to a single open connection,
-	// meaning that it can process only 1 db operation at a time (other queries queue up).
+	// Despite its name (kept for compatibility), the returned db instance is NOT
+	// limited to a single open connection. It has its own connections pool and the
+	// write operations and transactions can run in parallel (see [App.RunInTransaction]).
 	//
 	// This method is used mainly internally and in the tests to execute write
 	// (save/delete) db operations to coordinate writes within a transaction.
@@ -272,10 +273,11 @@ type App interface {
 	// In a transaction the AuxConcurrentDB() and AuxNonconcurrentDB() refer to the same *dbx.TX instance.
 	AuxConcurrentDB() dbx.Builder
 
-	// AuxNonconcurrentDB returns the nonconcurrent app auxiliary.db builder instance.
+	// AuxNonconcurrentDB returns the app auxiliary.db builder instance used for write operations.
 	//
-	// The returned db instance is limited only to a single open connection,
-	// meaning that it can process only 1 db operation at a time (other queries queue up).
+	// Despite its name (kept for compatibility), the returned db instance is NOT
+	// limited to a single open connection. It shares the connections pool of
+	// ConcurrentDB() so that the auxiliary writes don't contend with the main ones.
 	//
 	// This method is used mainly internally and in the tests to execute write
 	// (save/delete) db operations to coordinate writes within a transaction.
@@ -397,6 +399,12 @@ type App interface {
 	// RunInTransaction wraps fn into a transaction for the regular app database.
 	//
 	// It is safe to nest RunInTransaction calls as long as you use the callback's txApp.
+	//
+	// The transactions run in parallel with the default PostgreSQL READ COMMITTED isolation level.
+	// If fn changes a record based on its current state (e.g. increments a counter), then lock
+	// the record when fetching it in order to not overwrite the changes of other transactions:
+	//
+	//	record, err := txApp.FindRecordById("example", "RECORD_ID", core.LockForUpdate)
 	RunInTransaction(fn func(txApp App) error) error
 
 	// AuxRunInTransaction wraps fn into a transaction for the auxiliary app database.

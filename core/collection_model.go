@@ -791,6 +791,10 @@ func onCollectionDeleteExecute(e *CollectionEvent) error {
 	txErr := e.App.RunInTransaction(func(txApp App) error {
 		e.App = txApp
 
+		if err := lockCollectionsWrite(txApp); err != nil {
+			return err
+		}
+
 		if ba := asBaseApp(txApp); ba != nil {
 			ba.bumpCacheVersion(cacheVersionCollections)
 		}
@@ -996,6 +1000,10 @@ func onCollectionSaveExecute(e *CollectionEvent) error {
 	originalApp := e.App
 	txErr := e.App.RunInTransaction(func(txApp App) error {
 		e.App = txApp
+
+		if err := lockCollectionsWrite(txApp); err != nil {
+			return err
+		}
 
 		if ba := asBaseApp(txApp); ba != nil {
 			ba.bumpCacheVersion(cacheVersionCollections)

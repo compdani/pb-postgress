@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/compdani/pb-postgress/tools/list"
@@ -103,6 +104,11 @@ func (app *BaseApp) FindCachedCollectionByNameOrId(nameOrId string) (*Collection
 		return app.FindCollectionByNameOrId(nameOrId)
 	}
 
+	if c := app.collectionsIndex.find(collections, nameOrId); c != nil {
+		return c, nil
+	}
+
+	// note: not limited to the index in case a cached collection was modified in place
 	for _, c := range collections {
 		if strings.EqualFold(c.Name, nameOrId) || c.Id == nameOrId {
 			return c, nil
@@ -110,6 +116,69 @@ func (app *BaseApp) FindCachedCollectionByNameOrId(nameOrId string) (*Collection
 	}
 
 	return nil, sql.ErrNoRows
+}
+
+// cachedCollectionsIndex speeds up the search in the cached collections slice.
+//
+// The index is immutable and it is replaced on the first
+// search after the slice in the app store has changed.
+type cachedCollectionsIndex struct {
+	current atomic.Pointer[collectionsLookup]
+}
+
+type collectionsLookup struct {
+	source []*Collection
+	byId   map[string]*Collection
+	byName map[string]*Collection // the keys are in lower case
+
+	exportOrders map[*Collection]*sharedExportOrder
+}
+
+// exportOrder returns the cache with the export order of the collection records.
+//
+// It is a new one if the collection is not part of the last searched cached collections.
+func (idx *cachedCollectionsIndex) exportOrder(collection *Collection) *sharedExportOrder {
+	if lookup := idx.current.Load(); lookup != nil {
+		if order, ok := lookup.exportOrders[collection]; ok {
+			return order
+		}
+	}
+
+	return new(sharedExportOrder)
+}
+
+// find returns nil if there is no match.
+func (idx *cachedCollectionsIndex) find(collections []*Collection, nameOrId string) *Collection {
+	if len(collections) == 0 {
+		return nil
+	}
+
+	lookup := idx.current.Load()
+	if lookup == nil || len(lookup.source) != len(collections) || &lookup.source[0] != &collections[0] {
+		lookup = &collectionsLookup{
+			source: collections,
+			byId:   make(map[string]*Collection, len(collections)),
+			byName: make(map[string]*Collection, len(collections)),
+
+			exportOrders: make(map[*Collection]*sharedExportOrder, len(collections)),
+		}
+		for _, c := range collections {
+			lookup.byId[c.Id] = c
+			lookup.byName[strings.ToLower(c.Name)] = c
+			lookup.exportOrders[c] = new(sharedExportOrder)
+		}
+		idx.current.Store(lookup)
+	}
+
+	// recheck the matches because the collections are pointers
+	if c := lookup.byId[nameOrId]; c != nil && c.Id == nameOrId {
+		return c
+	}
+	if c := lookup.byName[strings.ToLower(nameOrId)]; c != nil && strings.EqualFold(c.Name, nameOrId) {
+		return c
+	}
+
+	return nil
 }
 
 // FindCollectionReferences returns information for all relation fields

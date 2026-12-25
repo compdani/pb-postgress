@@ -62,6 +62,13 @@ func (t *TestApp) Cleanup() {
 	})
 }
 
+// ModelEventCallsHookId is the id of the handlers registered by the TestApp
+// to count the OnModelCreate*, OnModelAfterCreate* and OnModelValidate events.
+//
+// It could be used to unbind them, for example when the presence
+// of a model hook changes the tested behavior.
+const ModelEventCallsHookId = "__pbTestModelEventCalls__"
+
 // ResetEventCalls resets the EventCalls counter.
 func (t *TestApp) ResetEventCalls() {
 	t.mux.Lock()
@@ -229,6 +236,7 @@ func NewTestAppWithConfig(tb testing.TB, config core.BaseAppConfig) (*TestApp, e
 	})
 
 	t.OnModelCreate().Bind(&hook.Handler[*core.ModelEvent]{
+		Id: ModelEventCallsHookId,
 		Func: func(e *core.ModelEvent) error {
 			t.registerEventCall("OnModelCreate")
 			return e.Next()
@@ -237,6 +245,7 @@ func NewTestAppWithConfig(tb testing.TB, config core.BaseAppConfig) (*TestApp, e
 	})
 
 	t.OnModelCreateExecute().Bind(&hook.Handler[*core.ModelEvent]{
+		Id: ModelEventCallsHookId,
 		Func: func(e *core.ModelEvent) error {
 			t.registerEventCall("OnModelCreateExecute")
 			return e.Next()
@@ -245,6 +254,7 @@ func NewTestAppWithConfig(tb testing.TB, config core.BaseAppConfig) (*TestApp, e
 	})
 
 	t.OnModelAfterCreateSuccess().Bind(&hook.Handler[*core.ModelEvent]{
+		Id: ModelEventCallsHookId,
 		Func: func(e *core.ModelEvent) error {
 			t.registerEventCall("OnModelAfterCreateSuccess")
 			return e.Next()
@@ -253,6 +263,7 @@ func NewTestAppWithConfig(tb testing.TB, config core.BaseAppConfig) (*TestApp, e
 	})
 
 	t.OnModelAfterCreateError().Bind(&hook.Handler[*core.ModelErrorEvent]{
+		Id: ModelEventCallsHookId,
 		Func: func(e *core.ModelErrorEvent) error {
 			t.registerEventCall("OnModelAfterCreateError")
 			return e.Next()
@@ -293,6 +304,7 @@ func NewTestAppWithConfig(tb testing.TB, config core.BaseAppConfig) (*TestApp, e
 	})
 
 	t.OnModelValidate().Bind(&hook.Handler[*core.ModelEvent]{
+		Id: ModelEventCallsHookId,
 		Func: func(e *core.ModelEvent) error {
 			t.registerEventCall("OnModelValidate")
 			return e.Next()
