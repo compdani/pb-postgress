@@ -141,6 +141,11 @@ Known limits (accepted for the first release):
   transaction.
 * A settings change committed on one instance reaches the others within one
   poll (2s by default), and within 45s if its version bump was lost.
+* `NewFilesystemForCollection` caches the resolved `_fileConfig` / `_fileHosts`
+  state for 1s (invalidated immediately on local writes), so a file host change
+  committed by another instance can take up to 1s to be noticed. `InstanceID()`
+  caches the ID read from `pb_data/db.json` and re-reads it automatically if
+  the file's identity, size, or modification time changes.
 
 ## Validation and remaining work
 

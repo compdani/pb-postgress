@@ -341,11 +341,11 @@ Source: `[core/app.go](core/app.go)` — full godoc lives there. This is a conde
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Lifecycle       | `Bootstrap()`, `ResetBootstrapState()`, `IsBootstrapped()`, `DataDir()`, `IsDev()`, `Settings()`, `Store()`, `Cron()`, `ReloadSettings()`, `Restart()`                                                      |
 | Collections     | `FindCollectionByNameOrId`, `FindCachedCollectionByNameOrId`, `FindAllCollections`, `CollectionQuery`, `Save`, `ImportCollections`, `SyncRecordTableSchema`, `TruncateCollection`, `IsCollectionNameUnique` |
-| Records         | `FindRecordById`, `FindAllRecords`, `FindRecordsByFilter`, `FindFirstRecordByFilter`, `CountRecords`, `RecordQuery`, `Save`, `Delete`, `ExpandRecord`, `ExpandRecords`                                      |
+| Records         | `FindRecordById`, `FindAllRecords`, `FindRecordsByFilter`, `FindFirstRecordByFilter`, `CountRecords`, `RecordQuery`, `Save`, `Delete`, `ExpandRecord`, `ExpandRecords` (and `core.ExpandRecordsConcurrently`, `core.EvalStaticRule`) |
 | Auth            | `FindAuthRecordByToken`, `FindAuthRecordByEmail`, `CanAccessRecord`                                                                                                                                         |
 | Auth satellites | `FindAllMFAsByRecord`, `FindAllOTPsByRecord`, `FindAllExternalAuthsByRecord`, `FindAllAuthOriginsByRecord`                                                                                                  |
-| DB              | `DB()`, `ConcurrentDB()`, `NonconcurrentDB()`, `AuxDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()` — wrappers on a `WithContext` copy or in a transaction: call `Unwrap()` before asserting `*dbx.DB` / `*dbx.Tx` |
-| Transactions    | `RunInTransaction(fn)`, `AuxRunInTransaction(fn)`, `TxInfo().OnComplete(fn)`                                                                                                                                |
+| DB              | `DB()`, `ConcurrentDB()`, `NonconcurrentDB()` (parallel write pool, up to 32 conns), `AuxDB()`, `AuxConcurrentDB()`, `AuxNonconcurrentDB()` (shares concurrent pool) — wrappers on a `WithContext` copy or in a transaction: call `Unwrap()` before asserting `*dbx.DB` / `*dbx.Tx` |
+| Transactions    | `RunInTransaction(fn)` (parallel PostgreSQL `READ COMMITTED`; use `core.LockForUpdate` for read-modify-write), `AuxRunInTransaction(fn)`, `TxInfo().OnComplete(fn)`                                        |
 | Files / mail    | `NewFilesystem`, `NewFilesystemForCollection`, `NewBackupsFilesystem`, `NewMailClient`                                                                                                                      |
 | Migrations      | `RunSystemMigrations`, `RunAppMigrations`, `RunAllMigrations` — register via `core.AppMigrations`                                                                                                           |
 | Realtime        | `SubscriptionsBroker()`                                                                                                                                                                                     |
@@ -363,6 +363,17 @@ core.CollectionTypeBase = "base"
 core.CollectionTypeAuth = "auth"
 core.CollectionTypeView = "view"
 ```
+
+### Concurrency & Performance Helpers
+
+| Helper | Package | Purpose |
+|---|---|---|
+| `core.LockForUpdate` | `core` | Query filter adding `FOR UPDATE` for read-modify-write inside parallel `RunInTransaction` calls (non-view collections only) |
+| `core.ExpandRecordsConcurrently(app, records, expands, fetchFunc)` | `core` | Fetches independent top-level `expand` paths concurrently (up to 4) when `fetchFunc` is safe for concurrent use |
+| `core.EvalStaticRule(collection, rule, requestInfo)` | `core` | Evaluates pure request-only API rules (e.g. `@request.auth.id != ""`) in Go without a database query |
+| `security.DecodeJWT(token)` / `(*UnverifiedJWT).Verify(key)` | `tools/security` | Single-pass JWT parsing when the HMAC verification key depends on token claims |
+| `(*Store).View(fn)` | `tools/store` | Reads multiple store entries under a single `RLock` |
+| `(*Hook).HasHandlersFor(tags, ignoreIds...)` | `tools/hook` | Checks whether any non-ignored handler matches `tags` before constructing/triggering an event |
 
 ---
 
