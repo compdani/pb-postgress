@@ -92,10 +92,22 @@ func (f FilterData) BuildExprWithLimit(
 		raw = replacer.Replace(raw)
 	}
 
+	data, err := parseFilter(raw, maxExpressions)
+	if err != nil {
+		return nil, err
+	}
+
+	return buildParsedFilterExpr(data, fieldResolver, &maxExpressions)
+}
+
+// parseFilter returns the (cached) parsed expressions of a raw filter.
+//
+// The result is shared and must not be modified.
+func parseFilter(raw string, maxExpressions int) ([]fexpr.ExprGroup, error) {
 	cacheKey := raw + "/" + strconv.Itoa(maxExpressions)
 
 	if data, ok := parsedFilterData.GetOk(cacheKey); ok {
-		return buildParsedFilterExpr(data, fieldResolver, &maxExpressions)
+		return data, nil
 	}
 
 	data, err := fexpr.Parse(raw)
@@ -114,7 +126,7 @@ func (f FilterData) BuildExprWithLimit(
 	// (the limit size is arbitrary and it is there to prevent the cache growing too big)
 	parsedFilterData.SetIfLessThanLimit(cacheKey, data, 500)
 
-	return buildParsedFilterExpr(data, fieldResolver, &maxExpressions)
+	return data, nil
 }
 
 func buildParsedFilterExpr(data []fexpr.ExprGroup, fieldResolver FieldResolver, maxExpressions *int) (dbx.Expression, error) {
@@ -739,6 +751,13 @@ func (e *manyVsOneExpr) Build(db *dbx.DB, params dbx.Params) string {
 		LikeAsText: e.otherOperand.LikeAsText,
 		Identifier: e.otherOperand.Identifier,
 		Params:     e.otherOperand.Params,
+
+		ColumnValue: e.otherOperand.ColumnValue,
+	}
+	if r2.ColumnValue {
+		// a direct comparison with a missing (NULL) multi-match value is
+		// neither true or false and the value will be wrongly ignored
+		r2.NullFallback = NullFallbackEnforced
 	}
 
 	var whereExpr dbx.Expression
@@ -783,8 +802,12 @@ func (e typedComparison) Build(db *dbx.DB, params dbx.Params) string {
 		}
 		return false
 	}
+	// whether the operand is a parameter, aka. without a known type
+	untyped := func(r *ResolverResult) bool {
+		return len(r.Params) > 0 && !r.ColumnValue
+	}
 	for _, r := range []*ResolverResult{e.left, e.right} {
-		if numeric(r) && (len(e.left.Params) > 0 && len(e.right.Params) > 0 || strings.Contains(sql, "#>>") || e.left.Identifier == "''" || e.right.Identifier == "''") {
+		if numeric(r) && (untyped(e.left) && untyped(e.right) || strings.Contains(sql, "#>>") || e.left.Identifier == "''" || e.right.Identifier == "''") {
 			for key, value := range r.Params {
 				switch value.(type) {
 				case int, int64, float64:
@@ -795,10 +818,10 @@ func (e typedComparison) Build(db *dbx.DB, params dbx.Params) string {
 			}
 		}
 	}
-	if numeric(e.left) && (strings.Contains(e.right.Identifier, "#>>") || len(e.right.Params) > 0) {
+	if numeric(e.left) && (strings.Contains(e.right.Identifier, "#>>") || untyped(e.right)) {
 		sql = strings.ReplaceAll(sql, e.right.Identifier, "CAST("+e.right.Identifier+" AS NUMERIC)")
 	}
-	if numeric(e.right) && (strings.Contains(e.left.Identifier, "#>>") || len(e.left.Params) > 0) {
+	if numeric(e.right) && (strings.Contains(e.left.Identifier, "#>>") || untyped(e.left)) {
 		sql = strings.ReplaceAll(sql, e.left.Identifier, "CAST("+e.left.Identifier+" AS NUMERIC)")
 	}
 	return sql
@@ -839,10 +862,10 @@ func (e likeComparison) Build(db *dbx.DB, params dbx.Params) string {
 	var sql string
 	var exprParams dbx.Params
 
-	if len(e.right.Params) == 0 {
+	if len(e.right.Params) == 0 || e.right.ColumnValue {
 		// the right side is a column and therefor wrapped with "%" for contains like behavior
 		sql = fmt.Sprintf("%s %s ('%%' || %s || '%%') ESCAPE '\\'", asText(e.left), operator, asText(e.right))
-		exprParams = e.left.Params
+		exprParams = mergeParams(e.left.Params, e.right.Params)
 	} else {
 		sql = fmt.Sprintf("%s %s %s ESCAPE '\\'", asText(e.left), operator, e.right.Identifier)
 		exprParams = mergeParams(e.left.Params, wrapLikeParams(e.right.Params))

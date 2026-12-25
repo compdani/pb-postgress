@@ -41,6 +41,14 @@ type ResolverResult struct {
 	// (set it for resolved columns that are not text).
 	LikeAsText bool
 
+	// ColumnValue indicates that Params holds the already known value of the
+	// column that Identifier replaces, aka. that the expression must evaluate
+	// the same way as if it was built with the column itself
+	// (no "~" wildcards autoescaping, NULL-safe multi-match comparisons, etc.).
+	//
+	// Identifier must explicitly cast the parameter to the type of the column.
+	ColumnValue bool
+
 	// MultiMatchSubQuery is an optional sub query expression that will be added
 	// in addition to the combined ResolverResult expression during build.
 	MultiMatchSubQuery *MultiMatchSubquery

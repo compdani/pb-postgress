@@ -1,19 +1,22 @@
 package picker
 
 import (
-	"encoding/json"
 	"strings"
 
+	"github.com/compdani/pb-postgress/tools/plainjson"
 	"github.com/compdani/pb-postgress/tools/search"
 	"github.com/compdani/pb-postgress/tools/tokenizer"
 )
 
-// Pick converts data into a []any, map[string]any, etc. (using json marshal->unmarshal)
-// containing only the fields from the parsed rawFields expression.
+// Pick converts data into a []any, map[string]any, etc. (the same plain
+// values as from json marshal->unmarshal) containing only the fields
+// from the parsed rawFields expression.
 //
 // rawFields is a comma separated string of the fields to include.
 // Nested fields should be listed with dot-notation.
 // Fields value modifiers are also supported using the `:modifier(args)` format (see Modifiers).
+//
+// The provided data is never modified.
 //
 // Example:
 //
@@ -25,39 +28,33 @@ func Pick(data any, rawFields string) (any, error) {
 		return nil, err
 	}
 
-	// marshalize the provided data to ensure that the related json.Marshaler
-	// implementations are invoked, and then convert it back to a plain
-	// json value that we can further operate on.
-	//
-	// @todo research other approaches to avoid the double serialization
-	// ---
-	encoded, err := json.Marshal(data)
+	// special cases to preserve the same fields format when used with single item or search results data.
+	switch v := data.(type) {
+	case search.Result:
+		return pickSearchResult(&v, parsedFields)
+	case *search.Result:
+		if v == nil {
+			return nil, nil
+		}
+		return pickSearchResult(v, parsedFields)
+	}
+
+	return pickValue(data, parsedFields)
+}
+
+func pickSearchResult(result *search.Result, fields map[string]Modifier) (any, error) {
+	items, err := pickValue(result.Items, fields)
 	if err != nil {
 		return nil, err
 	}
 
-	var decoded any
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		return nil, err
-	}
-	// ---
-
-	// special cases to preserve the same fields format when used with single item or search results data.
-	var isSearchResult bool
-	switch data.(type) {
-	case search.Result, *search.Result:
-		isSearchResult = true
-	}
-
-	if isSearchResult {
-		if decodedMap, ok := decoded.(map[string]any); ok {
-			pickParsedFields(decodedMap["items"], parsedFields)
-		}
-	} else {
-		pickParsedFields(decoded, parsedFields)
-	}
-
-	return decoded, nil
+	return map[string]any{
+		"items":      items,
+		"page":       float64(result.Page),
+		"perPage":    float64(result.PerPage),
+		"totalItems": float64(result.TotalItems),
+		"totalPages": float64(result.TotalPages),
+	}, nil
 }
 
 func parseFields(rawFields string) (map[string]Modifier, error) {
@@ -87,47 +84,64 @@ func parseFields(rawFields string) (map[string]Modifier, error) {
 	return result, nil
 }
 
-func pickParsedFields(data any, fields map[string]Modifier) error {
-	switch v := data.(type) {
+// pickValue returns a new plain value only with the specified fields
+// (or with everything if there are no fields).
+//
+// Only the picked parts of the value are converted.
+func pickValue(value any, fields map[string]Modifier) (any, error) {
+	if len(fields) == 0 {
+		return plainjson.ToPlain(value)
+	}
+
+	unwrapped, _, err := plainjson.Unwrap(value)
+	if err != nil {
+		return nil, err
+	}
+
+	switch v := unwrapped.(type) {
 	case map[string]any:
-		pickMapFields(v, fields)
-	case []map[string]any:
-		for _, item := range v {
-			if err := pickMapFields(item, fields); err != nil {
-				return err
-			}
-		}
+		return pickMapFields(v, fields)
 	case []any:
 		if len(v) == 0 {
-			return nil // nothing to pick
+			return v, nil // nothing to pick
 		}
 
-		if _, ok := v[0].(map[string]any); !ok {
-			return nil // for now ignore non-map values
-		}
+		result := make([]any, len(v))
+		for i, item := range v {
+			unwrappedItem, _, err := plainjson.Unwrap(item)
+			if err != nil {
+				return nil, err
+			}
 
-		for _, item := range v {
-			if err := pickMapFields(item.(map[string]any), fields); err != nil {
-				return nil
+			m, ok := unwrappedItem.(map[string]any)
+			if !ok {
+				if i == 0 {
+					return plainjson.ToPlain(v) // for now ignore non-map values
+				}
+				if result[i], err = plainjson.ToPlain(unwrappedItem); err != nil {
+					return nil, err
+				}
+				continue
+			}
+
+			if result[i], err = pickMapFields(m, fields); err != nil {
+				return nil, err
 			}
 		}
+		return result, nil
+	default:
+		return v, nil // the scalars have no fields
 	}
-
-	return nil
 }
 
-func pickMapFields(data map[string]any, fields map[string]Modifier) error {
-	if len(fields) == 0 {
-		return nil // nothing to pick
-	}
-
+func pickMapFields(data map[string]any, fields map[string]Modifier) (map[string]any, error) {
 	if m, ok := fields["*"]; ok {
 		// append all missing root level data keys
 		for k := range data {
 			var exists bool
 
 			for f := range fields {
-				if strings.HasPrefix(f+".", k+".") {
+				if isSameOrChildPath(f, k) {
 					exists = true
 					break
 				}
@@ -139,46 +153,55 @@ func pickMapFields(data map[string]any, fields map[string]Modifier) error {
 		}
 	}
 
+	result := make(map[string]any, min(len(data), len(fields)))
+
 DataLoop:
-	for k := range data {
-		matchingFields := make(map[string]Modifier, len(fields))
+	for k, v := range data {
+		var childFields map[string]Modifier
+
 		for f, m := range fields {
-			if strings.HasPrefix(f+".", k+".") {
-				matchingFields[f] = m
+			if !isSameOrChildPath(f, k) {
 				continue
 			}
-		}
-
-		if len(matchingFields) == 0 {
-			delete(data, k)
-			continue DataLoop
-		}
-
-		// remove the current key from the matching fields path
-		for f, m := range matchingFields {
-			remains := strings.TrimSuffix(strings.TrimPrefix(f+".", k+"."), ".")
 
 			// final key
-			if remains == "" {
+			if len(f) <= len(k)+1 {
+				plain, err := plainjson.ToPlain(v)
+				if err != nil {
+					return nil, err
+				}
 				if m != nil {
-					var err error
-					data[k], err = m.Modify(data[k])
+					plain, err = m.Modify(plain)
 					if err != nil {
-						return err
+						return nil, err
 					}
 				}
+				result[k] = plain
 				continue DataLoop
 			}
 
-			// cleanup the old field key and continue with the rest of the field path
-			delete(matchingFields, f)
-			matchingFields[remains] = m
+			// remove the current key and continue with the rest of the field path
+			if childFields == nil {
+				childFields = make(map[string]Modifier, len(fields))
+			}
+			childFields[f[len(k)+1:]] = m
 		}
 
-		if err := pickParsedFields(data[k], matchingFields); err != nil {
-			return err
+		if childFields == nil {
+			continue // not picked
 		}
+
+		picked, err := pickValue(v, childFields)
+		if err != nil {
+			return nil, err
+		}
+		result[k] = picked
 	}
 
-	return nil
+	return result, nil
+}
+
+// isSameOrChildPath reports whether the dot-notated path is for key or for something nested in it.
+func isSameOrChildPath(path string, key string) bool {
+	return strings.HasPrefix(path, key) && (len(path) == len(key) || path[len(key)] == '.')
 }

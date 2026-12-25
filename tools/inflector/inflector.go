@@ -6,9 +6,6 @@ import (
 	"unicode"
 )
 
-var columnifyRemoveRegex = regexp.MustCompile(`[^\w\.\*\-\_\@\#]+`)
-var snakecaseSplitRegex = regexp.MustCompile(`[\W_]+`)
-
 // UcFirst converts the first character of a string into uppercase.
 func UcFirst(str string) string {
 	if str == "" {
@@ -22,7 +19,44 @@ func UcFirst(str string) string {
 
 // Columnify strips invalid db identifier characters.
 func Columnify(str string) string {
-	return columnifyRemoveRegex.ReplaceAllString(str, "")
+	for i := 0; i < len(str); i++ {
+		if isColumnChar(str[i]) {
+			continue
+		}
+
+		// has at least one invalid character
+		result := make([]byte, i, len(str))
+		copy(result, str)
+		for i++; i < len(str); i++ {
+			if isColumnChar(str[i]) {
+				result = append(result, str[i])
+			}
+		}
+
+		return string(result)
+	}
+
+	return str
+}
+
+// isColumnChar reports whether c is one of the characters allowed by Columnify.
+//
+// Note that all bytes of the multi-byte (aka. non-ASCII) characters are invalid.
+func isColumnChar(c byte) bool {
+	switch c {
+	case '_', '.', '*', '-', '@', '#':
+		return true
+	default:
+		return isAlphanumeric(c)
+	}
+}
+
+func isAlphanumeric(c byte) bool {
+	return (c >= 'a' && c <= 'z') || isUpper(c) || (c >= '0' && c <= '9')
+}
+
+func isUpper(c byte) bool {
+	return c >= 'A' && c <= 'Z'
 }
 
 // Sentenize converts and normalizes string into a sentence.
@@ -56,32 +90,40 @@ func Sanitize(str string, removePattern string) (string, error) {
 // Snakecase removes all non word characters and converts any english text into a snakecase.
 // "ABBREVIATIONS" are preserved, eg. "myTestDB" will become "my_test_db".
 func Snakecase(str string) string {
-	var result strings.Builder
+	// the size is arbitrary and large enough for most of the strings
+	var buf [64]byte
+	result := buf[:0]
 
-	// split at any non word character and underscore
-	words := snakecaseSplitRegex.Split(str, -1)
+	// note: the bytes of the multi-byte characters are always non word ones
+	var prev byte // the previous character of the current word (if any)
+	for i := 0; i < len(str); i++ {
+		c := str[i]
 
-	for _, word := range words {
-		if word == "" {
+		// split at any non word character and underscore
+		if !isAlphanumeric(c) {
+			prev = 0
 			continue
 		}
 
-		if result.Len() > 0 {
-			result.WriteString("_")
-		}
-
-		for i, c := range word {
-			if unicode.IsUpper(c) && i > 0 &&
-				// is not a following uppercase character
-				!unicode.IsUpper(rune(word[i-1])) {
-				result.WriteString("_")
+		if prev == 0 {
+			// new word
+			if len(result) > 0 {
+				result = append(result, '_')
 			}
-
-			result.WriteRune(c)
+		} else if isUpper(c) && !isUpper(prev) {
+			// is not a following uppercase character
+			result = append(result, '_')
 		}
+
+		prev = c
+
+		if isUpper(c) {
+			c += 'a' - 'A'
+		}
+		result = append(result, c)
 	}
 
-	return strings.ToLower(result.String())
+	return string(result)
 }
 
 // Camelize converts the provided string to its "CamelCased" version

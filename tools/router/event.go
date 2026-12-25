@@ -11,10 +11,12 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/compdani/pb-postgress/tools/filesystem"
 	"github.com/compdani/pb-postgress/tools/hook"
 	"github.com/compdani/pb-postgress/tools/picker"
+	"github.com/compdani/pb-postgress/tools/plainjson"
 	"github.com/compdani/pb-postgress/tools/store"
 )
 
@@ -179,13 +181,23 @@ func (e *Event) HTML(status int, data string) error {
 
 const jsonFieldsParam = "fields"
 
+const maxPooledJSONBuffer = 1 << 20
+
+var jsonBuffers = sync.Pool{New: func() any { return new([]byte) }}
+
 // JSON writes a JSON response.
 //
 // It also provides a generic response data fields picker if the "fields" query parameter is set.
 // For example, if you are requesting `?fields=a,b` for `e.JSON(200, map[string]int{ "a":1, "b":2, "c":3 })`,
 // it should result in a JSON response like: `{"a":1, "b": 2}`.
 func (e *Event) JSON(status int, data any) error {
-	rawFields := e.Request.URL.Query().Get(jsonFieldsParam)
+	var rawFields string
+
+	// parse the query only if it could contain the parameter
+	// (the "%" check is for the case when its name is escaped)
+	if q := e.Request.URL.RawQuery; q != "" && (strings.Contains(q, jsonFieldsParam) || strings.Contains(q, "%")) {
+		rawFields = e.Request.URL.Query().Get(jsonFieldsParam)
+	}
 
 	// pick only the requested fields (currently allowed only for "success" responses)
 	//
@@ -202,7 +214,24 @@ func (e *Event) JSON(status int, data any) error {
 	e.setResponseHeaderIfEmpty(headerContentType, "application/json")
 	e.Response.WriteHeader(status)
 
-	return json.NewEncoder(e.Response).Encode(data)
+	buf := jsonBuffers.Get().(*[]byte)
+	defer func() {
+		// don't keep the large buffers
+		if cap(*buf) <= maxPooledJSONBuffer {
+			jsonBuffers.Put(buf)
+		}
+	}()
+
+	encoded, err := plainjson.Append((*buf)[:0], data)
+	*buf = encoded[:0]
+	if err != nil {
+		return err
+	}
+
+	// (the new line is for consistency with json.Encoder)
+	_, err = e.Response.Write(append(encoded, '\n'))
+
+	return err
 }
 
 // XML writes an XML response.

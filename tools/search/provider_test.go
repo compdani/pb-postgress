@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/compdani/pb-postgress/tests/testdb"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -303,7 +304,7 @@ func TestProviderExecNonEmptyQuery(t *testing.T) {
 			false,
 			`{"items":[{"test1":1,"test2":"test2.1","test3":""},{"test1":2,"test2":"test2.2","test3":""}],"page":1,"perPage":10,"totalItems":2,"totalPages":1}`,
 			[]string{
-				"SELECT COUNT(DISTINCT [[test.id]]) FROM `test` WHERE NOT (`test1` IS NULL)",
+				"SELECT COUNT(*) FROM `test` WHERE NOT (`test1` IS NULL)",
 				"SELECT * FROM `test` WHERE NOT (`test1` IS NULL) ORDER BY `test1` ASC LIMIT 10",
 			},
 		},
@@ -317,7 +318,7 @@ func TestProviderExecNonEmptyQuery(t *testing.T) {
 			false,
 			`{"items":[],"page":10,"perPage":30,"totalItems":2,"totalPages":1}`,
 			[]string{
-				"SELECT COUNT(DISTINCT [[test.id]]) FROM `test` WHERE NOT (`test1` IS NULL)",
+				"SELECT COUNT(*) FROM `test` WHERE NOT (`test1` IS NULL)",
 				"SELECT * FROM `test` WHERE NOT (`test1` IS NULL) ORDER BY `test1` ASC LIMIT 30 OFFSET 270",
 			},
 		},
@@ -353,7 +354,7 @@ func TestProviderExecNonEmptyQuery(t *testing.T) {
 			false,
 			`{"items":[{"test1":2,"test2":"test2.2","test3":""}],"page":1,"perPage":` + fmt.Sprint(MaxPerPage) + `,"totalItems":1,"totalPages":1}`,
 			[]string{
-				"SELECT COUNT(DISTINCT [[test.id]]) FROM `test` WHERE ((NOT (`test1` IS NULL)) AND (((test2 IS NOT '' AND test2 IS NOT NULL)))) AND (test1 >= 2)",
+				"SELECT COUNT(*) FROM `test` WHERE ((NOT (`test1` IS NULL)) AND (((test2 IS NOT '' AND test2 IS NOT NULL)))) AND (test1 >= 2)",
 				"SELECT * FROM `test` WHERE ((NOT (`test1` IS NULL)) AND (((test2 IS NOT '' AND test2 IS NOT NULL)))) AND (test1 >= 2) ORDER BY `test1` ASC, `test2` DESC LIMIT " + fmt.Sprint(MaxPerPage),
 			},
 		},
@@ -380,7 +381,7 @@ func TestProviderExecNonEmptyQuery(t *testing.T) {
 			false,
 			`{"items":[],"page":1,"perPage":10,"totalItems":0,"totalPages":0}`,
 			[]string{
-				"SELECT COUNT(DISTINCT [[test.id]]) FROM `test` WHERE (NOT (`test1` IS NULL)) AND (((test3 IS NOT '' AND test3 IS NOT NULL)))",
+				"SELECT COUNT(*) FROM `test` WHERE (NOT (`test1` IS NULL)) AND (((test3 IS NOT '' AND test3 IS NOT NULL)))",
 				"SELECT * FROM `test` WHERE (NOT (`test1` IS NULL)) AND (((test3 IS NOT '' AND test3 IS NOT NULL))) ORDER BY `test1` ASC, `test3` ASC LIMIT 10",
 			},
 		},
@@ -407,7 +408,7 @@ func TestProviderExecNonEmptyQuery(t *testing.T) {
 			false,
 			`{"items":[{"test1":2,"test2":"test2.2","test3":""}],"page":2,"perPage":1,"totalItems":2,"totalPages":2}`,
 			[]string{
-				"SELECT COUNT(DISTINCT [[test.id]]) FROM `test` WHERE NOT (`test1` IS NULL)",
+				"SELECT COUNT(*) FROM `test` WHERE NOT (`test1` IS NULL)",
 				"SELECT * FROM `test` WHERE NOT (`test1` IS NULL) ORDER BY `test1` ASC LIMIT 1 OFFSET 1",
 			},
 		},
@@ -803,4 +804,63 @@ func (t *testFieldResolver) Resolve(field string) (*ResolverResult, error) {
 	}
 
 	return &ResolverResult{Identifier: field}, nil
+}
+
+type uniqueRowsResolver struct {
+	testFieldResolver
+	unique bool
+}
+
+func (r *uniqueRowsResolver) HasUniqueRows() bool { return r.unique }
+
+func TestProviderCountExpr(t *testing.T) {
+	testDB, err := createTestDB(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const all, distinct = "SELECT COUNT(*) FROM", "SELECT COUNT(DISTINCT "
+
+	scenarios := []struct {
+		name     string
+		resolver FieldResolver
+		countCol string
+		change   func(q *dbx.SelectQuery)
+		expected string
+	}{
+		{"plain", &testFieldResolver{}, "", nil, all},
+		{"where", &testFieldResolver{}, "", func(q *dbx.SelectQuery) { q.AndWhere(dbx.HashExp{"test1": 1}) }, all},
+		{"unique resolver", &uniqueRowsResolver{unique: true}, "", nil, all},
+		{"non-unique resolver", &uniqueRowsResolver{}, "", nil, distinct},
+		{"custom count column", &testFieldResolver{}, "test1", nil, distinct},
+		{"distinct", &testFieldResolver{}, "", func(q *dbx.SelectQuery) { q.Distinct(true) }, distinct},
+		{"group by", &testFieldResolver{}, "", func(q *dbx.SelectQuery) { q.Select("id").GroupBy("id") }, distinct},
+		{"join", &testFieldResolver{}, "", func(q *dbx.SelectQuery) {
+			q.Select("test.id").LeftJoin("test t2", dbx.NewExp("[[t2.id]] > 0"))
+		}, distinct},
+	}
+
+	for _, s := range scenarios {
+		t.Run(s.name, func(t *testing.T) {
+			testDB.CalledQueries = nil
+			q := testDB.Select("*").From("test")
+			if s.change != nil {
+				s.change(q)
+			}
+			p := NewProvider(s.resolver).Query(q)
+			if s.countCol != "" {
+				p.CountCol(s.countCol)
+			}
+			result, err := p.Exec(&[]testTableStruct{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if expected := 2; s.name != "where" && result.TotalItems != expected {
+				t.Fatalf("Expected %d total items, got %d", expected, result.TotalItems)
+			}
+			if !slices.ContainsFunc(testDB.CalledQueries, func(q string) bool { return strings.HasPrefix(q, s.expected) }) {
+				t.Fatalf("Missing count query %q in\n%s", s.expected, strings.Join(testDB.CalledQueries, "\n"))
+			}
+		})
+	}
 }

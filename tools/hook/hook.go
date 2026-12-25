@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"slices"
 	"sort"
 	"sync"
 
@@ -29,6 +30,9 @@ type Handler[T Resolver] struct {
 	//
 	// If 0, the handler will be executed in the same order it was registered.
 	Priority int
+
+	// tags are the tags of the TaggedHook the handler was registered with (if any).
+	tags []string
 }
 
 // Hook defines a generic concurrent safe structure for managing event hooks.
@@ -141,6 +145,25 @@ func (h *Hook[T]) Length() int {
 	defer h.mu.RUnlock()
 
 	return len(h.handlers)
+}
+
+// HasHandlersFor reports whether there is at least one registered handler
+// that will be invoked for an event with the provided tags,
+// ignoring the handlers with the specified ids.
+//
+// It allows skipping the event construction and Trigger call
+// when it is known that there is no one interested in it.
+func (h *Hook[T]) HasHandlersFor(tags []string, ignoreIds ...string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	for _, handler := range h.handlers {
+		if canTriggerOn(handler.tags, tags) && !slices.Contains(ignoreIds, handler.Id) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Trigger executes all registered hook handlers one by one

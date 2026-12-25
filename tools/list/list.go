@@ -89,9 +89,20 @@ func ToInterfaceSlice[T any](list []T) []any {
 // NonzeroUniques returns only the nonzero unique values from a slice.
 func NonzeroUniques[T comparable](list []T) []T {
 	result := make([]T, 0, len(list))
-	existMap := make(map[T]struct{}, len(list))
 
 	var zeroVal T
+
+	// avoid allocating a map for the small lists
+	if len(list) <= 8 {
+		for _, val := range list {
+			if val != zeroVal && !ExistInSlice(val, result) {
+				result = append(result, val)
+			}
+		}
+		return result
+	}
+
+	existMap := make(map[T]struct{}, len(list))
 
 	for _, val := range list {
 		if val == zeroVal {

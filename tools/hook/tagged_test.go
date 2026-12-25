@@ -82,3 +82,34 @@ func TestTaggedHook(t *testing.T) {
 		})
 	}
 }
+
+func TestHookHasHandlersFor(t *testing.T) {
+	base := &Hook[*mockTagsEvent]{}
+	noop := func(e *mockTagsEvent) error { return e.Next() }
+
+	if base.HasHandlersFor([]string{"a"}) {
+		t.Fatal("Expected no handlers for an empty hook")
+	}
+
+	NewTaggedHook(base, "a", "b").BindFunc(noop)
+	NewTaggedHook(base).Bind(&Handler[*mockTagsEvent]{Id: "all", Func: noop})
+
+	scenarios := []struct {
+		name     string
+		tags     []string
+		ignore   []string
+		expected bool
+	}{
+		{"matching tag", []string{"b"}, []string{"all"}, true},
+		{"nonmatching tag", []string{"c"}, []string{"all"}, false},
+		{"untagged handler", []string{"c"}, nil, true},
+		{"no tags", nil, []string{"all"}, false},
+	}
+	for _, s := range scenarios {
+		t.Run(s.name, func(t *testing.T) {
+			if v := base.HasHandlersFor(s.tags, s.ignore...); v != s.expected {
+				t.Fatalf("Expected %v, got %v", s.expected, v)
+			}
+		})
+	}
+}

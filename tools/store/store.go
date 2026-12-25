@@ -108,6 +108,18 @@ func (s *Store[K, T]) GetOk(key K) (T, bool) {
 	return v, ok
 }
 
+// View calls fn with the store data under a single read lock, so that multiple
+// entries can be read without locking for each one of them.
+//
+// fn must not modify or keep a reference to data, nor call other methods of the
+// same store. Note that data could be nil if nothing was stored yet.
+func (s *Store[K, T]) View(fn func(data map[K]T)) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	fn(s.data)
+}
+
 // GetAll returns a shallow copy of the current store data.
 func (s *Store[K, T]) GetAll() map[K]T {
 	s.mu.RLock()

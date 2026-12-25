@@ -38,12 +38,16 @@ type TaggedHook[T Tagger] struct {
 //
 // It returns always true if the hook doesn't have any tags.
 func (h *TaggedHook[T]) CanTriggerOn(tagsToCheck []string) bool {
-	if len(h.tags) == 0 {
+	return canTriggerOn(h.tags, tagsToCheck)
+}
+
+func canTriggerOn(hookTags []string, tagsToCheck []string) bool {
+	if len(hookTags) == 0 {
 		return true // match all
 	}
 
 	for _, t := range tagsToCheck {
-		if list.ExistInSlice(t, h.tags) {
+		if list.ExistInSlice(t, hookTags) {
 			return true
 		}
 	}
@@ -58,6 +62,7 @@ func (h *TaggedHook[T]) CanTriggerOn(tagsToCheck []string) bool {
 func (h *TaggedHook[T]) Bind(handler *Handler[T]) string {
 	fn := handler.Func
 
+	handler.tags = h.tags
 	handler.Func = func(e T) error {
 		if h.CanTriggerOn(e.Tags()) {
 			return fn(e)
@@ -74,11 +79,5 @@ func (h *TaggedHook[T]) Bind(handler *Handler[T]) string {
 // It is similar to [Hook.Bind] with the difference that the handler
 // function is invoked only if the event data tags satisfy h.CanTriggerOn.
 func (h *TaggedHook[T]) BindFunc(fn func(e T) error) string {
-	return h.mainHook.BindFunc(func(e T) error {
-		if h.CanTriggerOn(e.Tags()) {
-			return fn(e)
-		}
-
-		return e.Next()
-	})
+	return h.Bind(&Handler[T]{Func: fn})
 }

@@ -10,6 +10,7 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/compdani/pb-postgress/tools/dbutils"
 	"github.com/compdani/pb-postgress/tools/inflector"
+	"github.com/compdani/pb-postgress/tools/plainjson"
 	"github.com/compdani/pb-postgress/tools/routine"
 	"golang.org/x/sync/errgroup"
 )
@@ -33,6 +34,9 @@ const (
 	// MaxSortFieldLength specifies the max allowed individual sort field parsable length.
 	MaxSortFieldLength int = 255
 )
+
+// defaultCountCol is the default column used to count the search results.
+const defaultCountCol = "id"
 
 // Common search errors.
 var (
@@ -59,6 +63,41 @@ type Result struct {
 	PerPage    int `json:"perPage"`
 	TotalItems int `json:"totalItems"`
 	TotalPages int `json:"totalPages"`
+}
+
+func init() {
+	plainjson.Register(func(r *Result) map[string]any {
+		return map[string]any{
+			"items":      r.Items,
+			"page":       r.Page,
+			"perPage":    r.PerPage,
+			"totalItems": r.TotalItems,
+			"totalPages": r.TotalPages,
+		}
+	})
+	plainjson.RegisterAppender(appendResult)
+	plainjson.RegisterAppender(func(dst []byte, r Result, nested plainjson.Nested) ([]byte, error) {
+		return appendResult(dst, &r, nested)
+	})
+}
+
+// appendResult appends the same json as json.Marshal(r).
+func appendResult(dst []byte, r *Result, nested plainjson.Nested) ([]byte, error) {
+	dst = append(dst, `{"items":`...)
+	dst, err := nested.Append(dst, r.Items)
+	if err != nil {
+		return dst, err
+	}
+	dst = append(dst, `,"page":`...)
+	dst = strconv.AppendInt(dst, int64(r.Page), 10)
+	dst = append(dst, `,"perPage":`...)
+	dst = strconv.AppendInt(dst, int64(r.PerPage), 10)
+	dst = append(dst, `,"totalItems":`...)
+	dst = strconv.AppendInt(dst, int64(r.TotalItems), 10)
+	dst = append(dst, `,"totalPages":`...)
+	dst = strconv.AppendInt(dst, int64(r.TotalPages), 10)
+
+	return append(dst, '}'), nil
 }
 
 // Provider represents a single configured search provider instance.
@@ -89,7 +128,7 @@ type Provider struct {
 func NewProvider(fieldResolver FieldResolver) *Provider {
 	return &Provider{
 		fieldResolver:      fieldResolver,
-		countCol:           "id",
+		countCol:           defaultCountCol,
 		page:               1,
 		perPage:            DefaultPerPage,
 		sort:               []SortField{},
@@ -188,6 +227,11 @@ func (s *Provider) Parse(urlQuery string) error {
 		return err
 	}
 
+	return s.ParseValues(params)
+}
+
+// ParseValues is the same as [Provider.Parse] but for already parsed query parameters.
+func (s *Provider) ParseValues(params url.Values) error {
 	if raw := params.Get(SkipTotalQueryParam); raw != "" {
 		v, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -299,11 +343,17 @@ func (s *Provider) Exec(items any) (*Result, error) {
 	countQuery := modelsQuery // shallow clone
 	countExec := func() error {
 		queryInfo := countQuery.Info()
+
 		countCol := s.countCol
 
 		if len(queryInfo.From) > 0 {
 			firstFrom := dbutils.BracketColumnRef(queryInfo.From[0])
 			countCol = firstFrom + "." + countCol
+		}
+
+		countExpr := "COUNT(DISTINCT [[" + countCol + "]])"
+		if s.hasUniqueRows(queryInfo) {
+			countExpr = "COUNT(*)"
 		}
 
 		// @todo while currently there is no such use case, evaluate if
@@ -313,7 +363,7 @@ func (s *Provider) Exec(items any) (*Result, error) {
 
 		// note: countQuery is shallow cloned and slice/map in-place modifications should be avoided
 		err := countQuery.Distinct(false).
-			Select("COUNT(DISTINCT [[" + countCol + "]])").
+			Select(countExpr).
 			GroupBy( /* reset */ ).
 			OrderBy( /* reset */ ).
 			Row(&totalCount)
@@ -357,6 +407,34 @@ func (s *Provider) Exec(items any) (*Result, error) {
 	}
 
 	return result, nil
+}
+
+// UniqueRowsResolver is optionally implemented by field resolvers to report
+// whether the default count column (id) identifies a single row of the searched table.
+//
+// It is assumed to be true for the resolvers that don't implement it.
+type UniqueRowsResolver interface {
+	HasUniqueRows() bool
+}
+
+// hasUniqueRows reports whether each row of the query is a different
+// record, aka. whether they can be counted without deduplication.
+func (s *Provider) hasUniqueRows(info *dbx.QueryInfo) bool {
+	if s.countCol != defaultCountCol ||
+		info.Distinct ||
+		len(info.From) != 1 ||
+		len(info.Join) > 0 ||
+		len(info.GroupBy) > 0 ||
+		len(info.Union) > 0 ||
+		info.Having != nil {
+		return false
+	}
+
+	if r, ok := s.fieldResolver.(UniqueRowsResolver); ok {
+		return r.HasUniqueRows()
+	}
+
+	return true
 }
 
 // ParseAndExec is a short convenient method to trigger both
